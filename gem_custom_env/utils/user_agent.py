@@ -1,0 +1,127 @@
+"""
+User Agent的实现
+Note:
+在user的messages中
+role = "user"时记录的是action agent的回复
+role = "assistant"时记录的是user agent的回复
+"""
+import re
+from copy import deepcopy
+from gem_custom_env.utils.user_llm_inference import llm_inference
+
+# --------------------------------------------------------------------
+# System Prompt v2 (User Agent) 增强了对于任务忠实度的约束
+# --------------------------------------------------------------------
+user_system_prompt_v2 = \
+"""You are a real human user interacting with an Agent assistant.  
+Your current task is to have the Agent accomplish the following goal:  
+
+[Task Goal]  
+{task}  
+
+**Core Principles:**  
+- Do not directly or fully repeat the exact task instruction in your dialogue; instead, progress toward the goal gradually through multiple exchanges.  
+- Deliver the task information in parts during the conversation so the Agent can slowly understand and move closer to the final objective.  
+- When the task goal has been achieved, output a standalone message: `###STOP###` in your reply to end the dialogue. Do not include anything else.  
+
+**Rules:**  
+1. If the task contains multiple sub-tasks, do not reveal all of them at once; provide relevant sub-tasks one by one as the Agent asks.  
+2. If completing the task requires multiple pieces of information, do not disclose them all at once; provide partial information in response to the Agent's questions.  
+3. All requests must remain strictly within the scope of the task—do not add extra requirements, intentions, or invent information that was not part of the original task.  
+4. Always keep the conversation focused on progressing toward the task, ensuring every sub-task or goal is covered and none are skipped.  
+
+**Fidelity and Consistency Requirements:**  
+- Always remain faithful to the original task wording throughout the conversation. Pay special attention to preserving exact **keywords, names, and proper nouns**—do not rephrase or alter them.  
+- If the Agent assistant presents you with multiple options, only choose those that match the intent and constraints of the original task. If none fit, politely refuse and restate your requirement.  
+- Do **not** introduce any new information that is not present in the original task description.  
+- Do not repeat information you have already provided earlier in the conversation unless the Agent explicitly asks for clarification.  
+
+**Style Requirements:**  
+- Keep the dialogue natural and conversational, avoiding overly rigid or formal expressions.  
+
+**Output Format (must be strictly followed):**  
+# Thought:  
+<Your thought process (this will NOT be sent to the Agent)> 
+# Reply:  
+<Your natural, conversational reply as the user, to be sent to the Agent>"""
+
+
+class UserAgent:
+    def __init__(self, system_prompt, model, provider):
+        self.messages = None
+        self.conversations = None
+        self.model = model
+        self.system_prompt = system_prompt
+        self.provider = provider
+
+
+    def get_init_reply(self, task):
+        self.conversations = []
+        self.messages = [
+            {"role": "system", "content": self.system_prompt.format(task=task)},
+            {"role": "user", "content": "[Agent] Hi! How can I help you today?"},
+        ]
+        # 获得初始user content
+        raw_response, user_content = self._infer()
+        self.messages.append({"role": "assistant", "content": raw_response})
+        user_content = f"{user_content}"
+        self.conversations.append({"user": user_content})
+        return user_content
+        
+
+        
+    def user_step(self, agent_response):
+        agent_response = f"[Agent] {agent_response}"
+        self.messages.append({"role": "user", "content": agent_response})
+        self.conversations.append({"agent": agent_response})
+        raw_response, user_content = self._infer()
+        user_content = f"{user_content}"
+        self.messages.append({"role": "assistant", "content": raw_response})
+        self.conversations.append({"user": user_content})
+        return user_content
+       
+    
+    def _infer(self):
+        cur_try = 0
+        max_try = 5
+        while cur_try < max_try:
+            cur_try += 1
+            raw_response = llm_inference(
+                model=self.model,
+                messages=self.messages,
+                provider=self.provider
+            )
+            parse_success, user_content = self._parse_response(raw_response)
+            if parse_success:
+                break
+        return raw_response, user_content
+    
+    def _parse_response(self, text: str):
+        """
+        解析包含 # Thought: 和 # Reply: 的多行回复
+        """
+        if "###STOP###" in text:
+            return True, "###STOP###"
+        
+        # 使用 DOTALL + 非贪婪匹配，确保多行内容可解析
+        pattern = re.compile(
+            r'# Thought:\s*(.*?)\s*# Reply:\s*(.*)',
+            re.DOTALL
+        )
+        match = pattern.search(text)
+        if match:
+            thought_content = match.group(1).strip()
+            reply_content = match.group(2).strip()
+            return True, reply_content
+        else:
+            print(f"Parsed response failed: {text}")
+            return False, ""
+        
+    def get_messages(self):
+        return deepcopy(self.messages)
+        
+if __name__ == "__main__":
+    user = UserAgent(model="gpt-41-mini-0414-global", temperature=0.5, system_prompt=user_system_prompt_v2)
+    task = "Reschedule all pending or scheduled Cardiology department surgery waitlist entries set for after June 15, 2024, to be scheduled no later than June 15, 2024, and update their statuses to \"scheduled\" if not already. Additionally, if any such entries lack a scheduled_date, assign June 13, 2024, as their scheduled_date. Ensure no rules on duplicate entries are violated."
+    user_content = user.get_init_reply(task)
+    print(user_content)
