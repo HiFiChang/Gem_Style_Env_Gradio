@@ -14,7 +14,9 @@ class TaskSolveAgent:
         temperature,
         infer_mode,
         max_steps,
-        enable_thinking
+        enable_thinking,
+        api_key=None,
+        base_url=None,
     ):
         self.env_name = env_name
         self.env = env
@@ -26,6 +28,8 @@ class TaskSolveAgent:
         assert infer_mode in ["prompt", "fc"]  # 推理模式 (prompt: 通过提示进行Tool Use，fc: 通过Tool/Function接口进行Tool Use)
         self.infer_mode = infer_mode
         self.enable_thinking = enable_thinking
+        self.api_key = api_key
+        self.base_url = base_url
 
         # ==== 运行设置 ====
         self.max_steps = max_steps  # 最大运行步数
@@ -130,7 +134,9 @@ class TaskSolveAgent:
                 provider=self.provider,
                 messages=self.messages,
                 temperature=self.temperature,
-                enable_thinking=self.enable_thinking
+                enable_thinking=self.enable_thinking,
+                api_key=self.api_key,
+                base_url=self.base_url,
             )
         else:
             # FC模式: 可以直接输出(reasoning_content, tool_calls, content) (dict)
@@ -140,7 +146,9 @@ class TaskSolveAgent:
                 messages=self.messages,
                 temperature=self.temperature,
                 tools=self.tools,
-                enable_thinking=self.enable_thinking
+                enable_thinking=self.enable_thinking,
+                api_key=self.api_key,
+                base_url=self.base_url,
             )
         # print("raw_response:", raw_response)
         # # ==== 解析 action ====

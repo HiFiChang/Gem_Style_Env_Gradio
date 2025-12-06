@@ -13,10 +13,12 @@ def openai_llm_inference(
         messages: List[dict],
         temperature: float = None, 
         stop_strs: Optional[List[str]] = None,
-        max_tokens: int = None):
+        max_tokens: int = None,
+        api_key: str | None = None,
+        base_url: str | None = None):
     
     if provider == "openai":
-        client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"), base_url=os.getenv("OPENAI_BASE_URL"))
+        client = OpenAI(api_key=api_key or os.getenv("OPENAI_API_KEY"), base_url=base_url or os.getenv("OPENAI_BASE_URL"))
     else:
         raise ValueError(f"Invalid provider: {provider}.")
     retries = 0
@@ -42,10 +44,12 @@ def openai_llm_inference(
     return ''
     
     
-def llm_inference(model, messages, provider):
+def llm_inference(model, messages, provider, api_key: str | None = None, base_url: str | None = None):
     return openai_llm_inference(
         provider=provider,
         model=model, 
         messages=messages,
         temperature=0.7, 
+        api_key=api_key,
+        base_url=base_url,
     )

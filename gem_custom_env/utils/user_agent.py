@@ -47,12 +47,14 @@ Your current task is to have the Agent accomplish the following goal:
 
 
 class UserAgent:
-    def __init__(self, system_prompt, model, provider):
+    def __init__(self, system_prompt, model, provider, api_key=None, base_url=None):
         self.messages = None
         self.conversations = None
         self.model = model
         self.system_prompt = system_prompt
         self.provider = provider
+        self.api_key = api_key
+        self.base_url = base_url
 
 
     def get_init_reply(self, task):
@@ -89,7 +91,9 @@ class UserAgent:
             raw_response = llm_inference(
                 model=self.model,
                 messages=self.messages,
-                provider=self.provider
+                provider=self.provider,
+                api_key=self.api_key,
+                base_url=self.base_url,
             )
             parse_success, user_content = self._parse_response(raw_response)
             if parse_success:

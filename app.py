@@ -2,6 +2,7 @@ import gradio as gr
 import json
 import ast
 import os
+import re
 import time
 from datetime import datetime
 from dotenv import load_dotenv
@@ -10,6 +11,38 @@ from gem_custom_env import ConvCustomEnv, NonConvCustomEnv
 
 # Load environment variables
 load_dotenv()
+
+# Style for validation feedback
+HIGHLIGHT_CSS = """
+.missing-field input, .missing-field textarea, .missing-field select, .missing-field .wrap {
+    border-color: #ef4444 !important;
+    box-shadow: none !important;  /* single red border, no double outline */
+}
+.missing-field label {
+    color: #b91c1c !important;
+}
+
+.fancy-table table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+}
+.fancy-table th, .fancy-table td {
+    padding: 10px 14px;
+    border: 0;
+}
+.fancy-table tr:hover { background: rgba(59, 130, 246, 0.08); }
+.fancy-table th {
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 12px;
+    font-weight: 600;
+    background: transparent;
+}
+"""
 
 # Load data
 ENV_DATA_PATH = "gem_custom_env/data/env_v1_85_brief.json"
@@ -38,9 +71,10 @@ def get_env_choices():
     choices = []
     for env in ENV_DATA:
         env_id = env["env_id"]
-        env_name = env.get("env_class_name", f"Env_{env_id}")
+        # env_name = env.get("env_class_name", f"Env_{env_id}")
         summary = env.get("environment_summary", "")
-        choices.append(f"{env_id}: {env_name} - {summary}")
+        # choices.append(f"{env_id}: {env_name} - {summary}")
+        choices.append(f"{env_id}: {summary}")
     return choices
 
 
@@ -49,6 +83,32 @@ def parse_env_choice(choice_str):
     if not choice_str:
         return None
     return int(choice_str.split(":")[0])
+
+
+def sanitize_for_filename(value, fallback="value"):
+    """Restrict user-provided strings to a safe subset for filenames"""
+    if not value:
+        return fallback
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(value))
+    if not safe.strip("._-"):
+        return fallback
+    return safe[:120]
+
+
+def rows_to_markdown(headers, rows):
+    """Render a markdown table from headers and list of dict rows (or list of lists)."""
+    if not rows:
+        return ""
+    lines = []
+    lines.append("| " + " | ".join(headers) + " |")
+    lines.append("|" + "|".join(["---"] * len(headers)) + "|")
+    for row in rows:
+        if isinstance(row, dict):
+            vals = [str(row.get(h, "")) for h in headers]
+        else:
+            vals = [str(v) for v in row]
+        lines.append("| " + " | ".join(vals) + " |")
+    return "\n".join(lines)
 
 
 def on_env_select(env_choice):
@@ -73,8 +133,6 @@ def on_env_select(env_choice):
 **Env ID:** {env['env_id']}
 
 **Name:** {env.get('env_class_name', 'N/A')}
-
-**Summary:** {env.get('environment_summary', 'N/A')}
 
 **Description:**
 {env.get('environment_introduction', 'N/A')}
@@ -118,9 +176,8 @@ def on_env_select(env_choice):
     scenario_choices = []
     for task in tasks:
         task_id = task.get('task_id', 'N/A')
-        raw_text = task.get('task', '')
-        preview = (raw_text[:80] + "...") if len(raw_text) > 80 else raw_text
-        scenario_choices.append(f"{task_id}: {preview}")
+        # scenario_choices.append(str(task_id))
+        scenario_choices.append(f"Task ID: {task_id}")
 
     if not scenario_choices:
         scenario_label = "2️⃣ Select Scenario（该环境暂无可用任务）"
@@ -153,7 +210,7 @@ def on_scenario_select(env_choice, scenario_choice):
         return "", ""
     
     # Find the task
-    task_id = scenario_choice.split(":")[0].strip()
+    task_id = scenario_choice.split(": ")[1].strip()
     tasks = TASKS_BY_ENV.get(env_id, [])
     selected_task = None
     for task in tasks:
@@ -176,18 +233,25 @@ def on_scenario_select(env_choice, scenario_choice):
 def clear_all():
     """Clear all selections and reset to initial state"""
     return (
-        None,  # env_dropdown
+        gr.update(value=None, elem_classes=[]),  # env_dropdown
         "请选择左侧下拉中的一个环境以查看详情。",  # env_info_display
         "尚未选择环境。",  # state_schema_display
         "尚未选择环境。",  # tools_schema_display
         "尚未选择环境。",  # program_impl_display
-        gr.update(choices=[], value=None),  # scenario_dropdown
+        gr.update(choices=[], value=None, label="2️⃣ Select Scenario (请先选择环境)", elem_classes=[]),  # scenario_dropdown
         "",  # init_config_display
         "",  # task_display
         [],  # trajectory_output
         "Waiting for execution...",  # checkpoint_output
         "Waiting for execution...",  # reward_output
         gr.update(value=None, visible=False),  # download_file - hide when cleared
+        gr.update(value="", visible=False),  # error_display
+        gr.update(value="gpt-4o-mini", elem_classes=[]),  # agent_model
+        gr.update(value="gpt-4o-mini", elem_classes=[]),  # user_model
+        gr.update(value="", elem_classes=[]),  # shared_api_key
+        gr.update(value="", elem_classes=[]),  # shared_base_url
+        False,  # allow_run_state
+        ""  # progress_output
     )
 
 
@@ -211,8 +275,8 @@ def format_action_message(step_num, action):
     else:
         args_str = str(args)
     
-    timestamp = datetime.now().strftime("%H:%M:%S")
-    msg = f"### Agent Action (Step {step_num} | {timestamp})\n\n"
+    # timestamp = datetime.now().strftime("%H:%M:%S")
+    msg = f"### Agent Action (Step {step_num})\n\n"
     msg += f"**Tool:** `{tool_name}`\n\n"
     if args_str:
         msg += f"**Arguments:**\n{args_str}"
@@ -234,13 +298,13 @@ def format_observation_message(step_num, observation):
         obs_content = str(observation)
     
     # timestamp = datetime.now().strftime("%H:%M:%S")
-    msg = f"### Observation (Step {step_num})\n\n"
+    msg = f"### Observation (Step {step_num})  "
     
     # Add type badge
     if obs_type == 'tool':
-        msg += "**Type:** 🔧 Tool Response\n\n"
+        msg += "  Tool Response\n\n"
     elif obs_type == 'user':
-        msg += "**Type:** 👤 User Response\n\n"
+        msg += "  User Response\n\n"
     elif obs_type != 'unknown':
         msg += f"**Type:** {obs_type}\n\n"
     
@@ -328,9 +392,21 @@ def format_observation_message(step_num, observation):
     return msg
 
 
-def run_trajectory(env_choice, scenario_choice, env_mode, agent_model, agent_provider, 
-                   shared_api_key, shared_base_url, user_model, user_provider, 
-                   temperature, max_steps):
+def create_progress_html(pct, desc):
+    pct_val = pct * 100
+    return f"""
+    <div style="margin-bottom: 10px;">
+        <div style="width: 100%; background-color: #e5e7eb; border-radius: 9999px; height: 8px;">
+            <div style="background-color: #F97316; height: 8px; border-radius: 9999px; width: {pct_val}%;"></div>
+        </div>
+        <div style="margin-top: 4px; font-size: 12px; color: #6b7280; text-align: right;">{desc}</div>
+    </div>
+    """
+
+
+def run_trajectory(env_choice, scenario_choice, env_mode, agent_model, 
+                   shared_api_key, shared_base_url, user_model, 
+                   temperature, max_steps, allow_run):
     """Run the agent on the selected environment and scenario with streaming updates"""
     
     # 固定使用 fc (Function Calling) 模式
@@ -338,16 +414,13 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model, agent_pro
     
     # Validate inputs
     env_id = parse_env_choice(env_choice)
-    if env_id is None:
-        yield [], "", "", gr.update(visible=False)
-        return
-    
-    if not scenario_choice:
-        yield [], "", "", gr.update(visible=False)
+    if not allow_run or env_id is None or not scenario_choice:
+        warn = "### ⚠️ Missing required inputs\n\n请先补全红框内的字段。"
+        yield [], "", warn, gr.update(visible=False), ""
         return
     
     # Find the task
-    task_id = scenario_choice.split(":")[0].strip()
+    task_id = scenario_choice.split(": ")[1].strip()
     tasks = TASKS_BY_ENV.get(env_id, [])
     task_index = None
     for idx, task in enumerate(tasks):
@@ -360,26 +433,20 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model, agent_pro
             break
     
     if task_index is None:
-        yield [], "", "", gr.update(visible=False)
+        yield [], "", "### ⚠️ Task not found", gr.update(visible=False), ""
         return
     
-    # Set API keys temporarily（仅在用户显式填写时覆盖）
-    original_keys = {}
-    if shared_api_key:
-        original_keys['OPENAI_API_KEY'] = os.environ.get('OPENAI_API_KEY')
-        os.environ['OPENAI_API_KEY'] = shared_api_key
-    if shared_base_url:
-        original_keys['OPENAI_BASE_URL'] = os.environ.get('OPENAI_BASE_URL')
-        os.environ['OPENAI_BASE_URL'] = shared_base_url
-    
     history = []
-    checkpoint_display = "### ⏳ Running...\n\nWaiting for trajectory to complete..."
-    reward_display = "### ⏳ Running...\n\nWaiting for results..."
+    checkpoint_display = ""
+    reward_display = ""
+    progress_html = create_progress_html(0, "Starting...")
     
-    yield history, checkpoint_display, reward_display, gr.update(visible=False)
+    # Do not show checkpoint/reward placeholders while running; only show final results
+    yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
     
     try:
-        # progress(0.1, desc="Initializing environment...")
+        progress_html = create_progress_html(0.1, "Initializing environment...")
+        yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
         
         env_config = {"mode": "train"}
 
@@ -389,7 +456,9 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model, agent_pro
             env = ConvCustomEnv(
                 mode=env_config["mode"],
                 user_model=user_model,
-                provider=user_provider,
+                provider="openai",
+                api_key=shared_api_key,
+                base_url=shared_base_url,
                 env_items_path=None,
                 task_items_path=None,
             )
@@ -399,18 +468,21 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model, agent_pro
             env = NonConvCustomEnv(**env_config)
             agent_env_name = "custom_non_conversation"
         
-        # progress(0.2, desc="Creating agent...")
+        progress_html = create_progress_html(0.2, "Creating agent...")
+        yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
         
         # Create agent
         agent = TaskSolveAgent(
             env_name=agent_env_name,
             env=env,
             model=agent_model,
-            provider=agent_provider,
+            provider="openai",
             infer_mode=infer_mode,
             temperature=float(temperature),
             max_steps=int(max_steps),
-            enable_thinking=False
+            enable_thinking=False,
+            api_key=shared_api_key,
+            base_url=shared_base_url,
         )
         
         # Reset agent
@@ -427,14 +499,15 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model, agent_pro
         
         # Add initial task as user message
         history.append({"role": "user", "content": pending_obs_msg})
-        yield history, checkpoint_display, reward_display, gr.update(visible=False)
+        yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
         
         # Run agent step by step
         step_count = 0
         max_steps_int = int(max_steps)
         
         while (not agent.terminated) and (not agent.truncated) and (step_count < max_steps_int):
-            # progress((0.3 + 0.6 * step_count / max_steps_int), desc=f"Step {step_count + 1}/{max_steps_int}...")
+            progress_html = create_progress_html((0.3 + 0.6 * step_count / max_steps_int), f"Step {step_count + 1}/{max_steps_int}...")
+            yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
             
             # Execute one step
             observation, reward, terminated, truncated, info, action = agent.step()
@@ -443,17 +516,18 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model, agent_pro
             # Add action as assistant message
             action_msg = format_action_message(step_count, action)
             history.append({"role": "assistant", "content": action_msg})
-            yield history, checkpoint_display, reward_display, gr.update(visible=False)
+            yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
             
             # Add observation as user message
             obs_msg = format_observation_message(step_count, observation)
             history.append({"role": "user", "content": obs_msg})
-            yield history, checkpoint_display, reward_display, gr.update(visible=False)
+            yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
         
-        # progress(0.95, desc="Calculating rewards...")
+        progress_html = create_progress_html(0.95, "Calculating rewards...")
+        yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
         
         # Now calculate checkpoint results
-        checkpoint_display = "### ✅ Checkpoint Results\n\n"
+        checkpoint_rows = []
         task_item = TASK_DATA[task_index]
         checklist = task_item.get('checklist_with_func', [])
         
@@ -477,46 +551,55 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model, agent_pro
         total_score = 0.0
         passed = 0
         
-        # Create table header
-        checkpoint_display += "| # | Checkpoint Description | Status | Score |\n"
-        checkpoint_display += "|---|------------------------|--------|-------|\n"
-        
         for idx, check_item in enumerate(checklist):
             check_desc = check_item.get('check_item', f'Checkpoint {idx+1}')
             check_func = check_item.get('check_func', '')
             
             # Try to evaluate
-            if check_func and init_state and final_state:
+            if check_func and init_state is not None and final_state is not None:
                 success, score, error = run_check_function(check_func, init_state, final_state)
                 if success and score is not None:
-                    status = "✅ Pass" if score > 0.5 else "❌ Fail"
-                    checkpoint_display += f"| {idx+1} | {check_desc} | {status} | {score:.2f} |\n"
+                    status = "Pass" if score > 0.5 else "Fail"
+                    checkpoint_rows.append({
+                        "#": idx + 1,
+                        "Checkpoint Description": check_desc,
+                        "Status": status,
+                        "Score": round(score, 2)
+                    })
                     total_score += score
                     if score > 0.5:
                         passed += 1
                 else:
-                    checkpoint_display += f"| {idx+1} | {check_desc} | ⚠️ Error | - |\n"
+                    checkpoint_rows.append({
+                        "#": idx + 1,
+                        "Checkpoint Description": check_desc,
+                        "Status": "Error",
+                        "Score": "-"
+                    })
             else:
-                checkpoint_display += f"| {idx+1} | {check_desc} | ⏳ Not evaluated | - |\n"
+                checkpoint_rows.append({
+                    "#": idx + 1,
+                    "Checkpoint Description": check_desc,
+                    "Status": "Not evaluated",
+                    "Score": "-"
+                })
         
         # Reward info - formatted as table
-        reward_display = "### 🏆 Reward Information\n\n"
-        reward_display += "| Metric | Value |\n"
-        reward_display += "|--------|-------|\n"
-        reward_display += f"| Total Steps | {agent.step_count} |\n"
-        reward_display += f"| Terminated | {'✅ Yes' if agent.terminated else '❌ No'} |\n"
-        reward_display += f"| Truncated | {'⚠️ Yes' if agent.truncated else '✅ No'} |\n"
+        reward_rows = []
+        reward_rows.append({"Metric": "Total Steps", "Value": agent.step_count})
+        reward_rows.append({"Metric": "Terminated", "Value": "Yes" if agent.terminated else "No"})
+        reward_rows.append({"Metric": "Truncated", "Value": "Yes" if agent.truncated else "No"})
         
         # Use the reward from agent (which comes from env)
         if len(checklist) > 0 and total_score > 0:
             avg_score = total_score / len(checklist)
-            reward_display += f"| Checkpoints Passed | {passed}/{len(checklist)} |\n"
-            reward_display += f"| Average Checkpoint Score | {avg_score:.4f} |\n"
+            reward_rows.append({"Metric": "Checkpoints Passed", "Value": f"{passed}/{len(checklist)}"})
+            reward_rows.append({"Metric": "Average Checkpoint Score", "Value": f"{avg_score:.4f}"})
         
         # Show agent's total reward (accumulated from env)
-        reward_display += f"| Final Reward (from environment) | {agent.total_reward:.4f} |\n"
+        reward_rows.append({"Metric": "Final Reward", "Value": f"{agent.total_reward:.4f}"})
         
-        # progress(1.0, desc="Complete!")
+        progress_html = create_progress_html(1.0, "Complete!")
         
         # Collect full result data (matching task_solve_agent.py's run() return structure)
         result_data = {
@@ -536,40 +619,41 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model, agent_pro
         
         # Save to file
         timestamp = time.strftime("%Y-%m-%d-%H-%M-%S", time.localtime())
+        safe_agent_model = sanitize_for_filename(agent_model, fallback="model")
+        safe_user_model = sanitize_for_filename(user_model, fallback="user") if env_mode == "conversation" else None
         if env_mode == "conversation":
-            filename = f"{agent_env_name}-{agent_model}-{infer_mode}_{user_model}_{timestamp}.json"
+            filename = f"{agent_env_name}-{safe_agent_model}-{infer_mode}_{safe_user_model}_{timestamp}.json"
         else:
-            filename = f"{agent_env_name}-{agent_model}-{infer_mode}_{timestamp}.json"
+            filename = f"{agent_env_name}-{safe_agent_model}-{infer_mode}_{timestamp}.json"
         
         save_dir = "result_gradio"
         os.makedirs(save_dir, exist_ok=True)
-        save_path = os.path.join(save_dir, filename)
+        save_path = os.path.abspath(os.path.join(save_dir, filename))
         
         with open(save_path, "w", encoding="utf-8") as f:
             json.dump(result_data, f, indent=4, ensure_ascii=False)
         
         # Final yield with all completed info and file path for download
-        yield history, checkpoint_display, reward_display, gr.update(value=save_path, visible=True)
+        checkpoint_display = rows_to_markdown(
+            ["#", "Checkpoint Description", "Status", "Score"], checkpoint_rows
+        )
+        reward_display = rows_to_markdown(
+            ["Metric", "Value"], reward_rows
+        )
+        yield history, checkpoint_display, reward_display, gr.update(value=save_path, visible=True), progress_html
         
     except Exception:
         import traceback
         error_msg = f"### ❌ Error\n\n```\n{traceback.format_exc()}\n```"
         history.append({"role": "assistant", "content": error_msg})
-        yield history, "### ❌ Error\nExecution failed", "### ❌ Error\nExecution failed", gr.update(visible=False)
-    
-    finally:
-        # Restore original API keys
-        for key, value in original_keys.items():
-            if value is not None:
-                os.environ[key] = value
-            elif key in os.environ:
-                del os.environ[key]
+        yield history, "### ❌ Error\nExecution failed", "### ❌ Error\nExecution failed", gr.update(visible=False), ""
 
 
 # Build Gradio interface
 with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
     gr.Markdown("# Agent Synthetic Environment Test Platform")
-    gr.Markdown("Test and visualize AI agents in synthetic environments with custom scenarios")
+    # gr.Markdown("Test and visualize AI agents in synthetic environments with custom scenarios")
+    gr.HTML(f"<style>{HIGHLIGHT_CSS}</style>")
     
     with gr.Row():
         # Left Column: Environment and Scenario Selection
@@ -607,36 +691,33 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
                 allow_custom_value=False,
                 filterable=False
             )
-            
+
+            with gr.Accordion("Task Description", open=False):
+                task_display = gr.Markdown("Select a scenario to view task")
+        
             with gr.Accordion("Initial Configuration", open=False):
                 init_config_display = gr.Markdown("Select a scenario to view configuration")
             
-            with gr.Accordion("Task Description", open=True):
-                task_display = gr.Markdown("Select a scenario to view task")
-        
         # Middle Column: Execution Results
-        with gr.Column(scale=3):
+        with gr.Column(scale=2):
             gr.Markdown("## Execution")
             
             # Control buttons
             with gr.Row():
                 run_btn = gr.Button("▶️ Start Trajectory", variant="primary", size="lg")
                 clear_btn = gr.Button("🔄 Clear All", variant="secondary", size="lg")
+            error_display = gr.Markdown("", visible=False)
 
-            # Trajectory display (using Chatbot for scrollable conversation)
-            # with gr.Accordion("💬 Conversation", open=True):
+            download_file = gr.DownloadButton(label="Result JSON Download", variant="primary", visible=False)
+
             trajectory_output = gr.Chatbot(
                 label="Trajectory",
                 height=600,
                 show_label=False
             )
 
-            gr.Markdown("---")
-            download_file = gr.DownloadButton(label="Result JSON Download", visible=False)
-
-            # with gr.Accordion("Checkpoint Details", open=True):
             gr.Markdown("## Evaluation Checkpoints")
-            checkpoint_output = gr.Markdown("Waiting for execution...")
+            checkpoint_output = gr.Markdown("Waiting for execution...", elem_classes=["fancy-table"])
                 
         # Right Column: Execution Control & Model Configuration
         with gr.Column(scale=1):
@@ -651,14 +732,13 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
             )
 
             shared_api_key = gr.Textbox(
-                label="Shared API Key",
+                label="API Key",
                 type="password",
-                value="",
-                placeholder="Leave empty to use .env file"
+                # placeholder="Leave empty to use .env file"
             )
             shared_base_url = gr.Textbox(
-                label="Shared Base URL",
-                placeholder="e.g., https://api.openai.com/v1"
+                label="Base URL",
+                # placeholder="e.g., https://api.openai.com/v1"
             )
             
             # Inference mode 固定为 fc，不再需要 gr.Radio 组件
@@ -681,32 +761,16 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
             
             # Configuration Group
             # Agent Model Settings (可折叠)
-            with gr.Accordion("Agent Model", open=False):
-                with gr.Row():
-                    agent_model = gr.Textbox(
-                        label="Model Name",
-                        value="gpt-4o-mini",
-                        # placeholder="e.g., gpt-4o-mini, gpt-4"
-                    )
-                    agent_provider = gr.Textbox(
-                        label="Provider",
-                        value="openai",
-                        # placeholder="e.g., openai, anthropic"
-                    )
+            agent_model = gr.Textbox(
+                label="Agent Model",
+                value="gpt-4o-mini",
+            )
 
-            # User Model Settings (for conversation mode，可折叠)
-            with gr.Accordion("User Model", open=False, visible=True) as user_model_section:
-                with gr.Row():
-                    user_model = gr.Textbox(
-                        label="Model Name",
-                        value="gpt-4o-mini",
-                        # placeholder="e.g., gpt-4o-mini"
-                    )
-                    user_provider = gr.Textbox(
-                        label="Provider",
-                        value="openai",
-                        # placeholder="e.g., openai"
-                    )
+            user_model = gr.Textbox(
+                label="User Model",
+                value="gpt-4o-mini",
+                visible=True
+            )
 
             temperature = gr.Slider(
                 minimum=0.0,
@@ -719,7 +783,8 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
             
             gr.Markdown("## Evaluation Results")
             
-            reward_output = gr.Markdown("Waiting for execution...")
+            progress_output = gr.HTML(visible=True)
+            reward_output = gr.Markdown("Waiting for execution...", elem_classes=["fancy-table"])
             
 
             
@@ -727,7 +792,6 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
     
     # Function to toggle user model section
     def toggle_user_model(mode):
-        # print(f"Toggling user model section, mode={mode}")
         return gr.update(visible=(mode == "conversation"))
     
     # Event handlers
@@ -748,15 +812,79 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
     env_mode.change(
         fn=toggle_user_model,
         inputs=[env_mode],
-        outputs=[user_model_section]
+        outputs=[user_model]
+    )
+    allow_run_state = gr.State(False)
+
+    def validate_inputs(env_choice, scenario_choice, env_mode, agent_model,
+                        shared_api_key, shared_base_url, user_model):
+        missing_env = parse_env_choice(env_choice) is None
+        missing_scenario = not scenario_choice
+        missing_agent_model = not agent_model
+        missing_user_model = env_mode == "conversation" and not user_model
+        missing_api_key = not shared_api_key
+        missing_base_url = not shared_base_url
+
+        messages = []
+        if missing_env:
+            messages.append("请选择环境")
+        if missing_scenario:
+            messages.append("请选择场景")
+        if missing_agent_model:
+            messages.append("填写 Agent 模型")
+        if env_mode == "conversation" and missing_user_model:
+            messages.append("填写 User 模型")
+        if missing_api_key:
+            messages.append("填写共享 API Key")
+        if missing_base_url:
+            messages.append("填写 Base URL")
+
+        error_msg = "、".join(messages)
+        allow_run = len(messages) == 0
+
+        return (
+            gr.update(elem_classes=["missing-field"] if missing_env else []),
+            gr.update(elem_classes=["missing-field"] if missing_scenario else []),
+            gr.update(elem_classes=["missing-field"] if missing_agent_model else []),
+            gr.update(elem_classes=["missing-field"] if missing_user_model else []),
+            gr.update(elem_classes=["missing-field"] if missing_api_key else []),
+            gr.update(elem_classes=["missing-field"] if missing_base_url else []),
+            gr.update(value=f"⚠️ {error_msg}" if error_msg else "", visible=not allow_run),
+            allow_run,
+        )
+
+    def disable_buttons():
+        return gr.update(interactive=False), gr.update(interactive=False)
+
+    def enable_buttons():
+        return gr.update(interactive=True), gr.update(interactive=True)
+
+    run_validation = run_btn.click(
+        fn=validate_inputs,
+        inputs=[env_dropdown, scenario_dropdown, env_mode, agent_model,
+               shared_api_key, shared_base_url, user_model],
+        outputs=[env_dropdown, scenario_dropdown, agent_model, user_model,
+                 shared_api_key, shared_base_url, error_display, allow_run_state],
+        queue=False
     )
     
-    run_btn.click(
+    run_validation.then(
+        fn=disable_buttons,
+        inputs=[],
+        outputs=[run_btn, clear_btn],
+        queue=False
+    ).then(
         fn=run_trajectory,
-        inputs=[env_dropdown, scenario_dropdown, env_mode, agent_model, agent_provider,
-               shared_api_key, shared_base_url, user_model, user_provider,
-               temperature, max_steps],
-        outputs=[trajectory_output, checkpoint_output, reward_output, download_file]
+        inputs=[env_dropdown, scenario_dropdown, env_mode, agent_model,
+               shared_api_key, shared_base_url, user_model,
+               temperature, max_steps, allow_run_state],
+        outputs=[trajectory_output, checkpoint_output, reward_output, download_file, progress_output],
+        show_progress="hidden"
+    ).then(
+        fn=enable_buttons,
+        inputs=[],
+        outputs=[run_btn, clear_btn],
+        queue=False
     )
     
     clear_btn.click(
@@ -764,7 +892,9 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
         inputs=[],
         outputs=[env_dropdown, env_info_display, state_schema_display, tools_schema_display,
                 program_impl_display, scenario_dropdown, init_config_display, task_display,
-                trajectory_output, checkpoint_output, reward_output, download_file]
+                trajectory_output, checkpoint_output, reward_output, download_file,
+                error_display, agent_model, user_model,
+                shared_api_key, shared_base_url, allow_run_state, progress_output]
     )
 
 

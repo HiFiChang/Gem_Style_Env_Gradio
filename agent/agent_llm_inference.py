@@ -63,12 +63,14 @@ def llm_inference_prompt(
     provider: str,
     messages: List[Dict[str, Any]], 
     temperature: float = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
     ) -> str:
     """
     非流式调用
     """
     if provider == "openai":
-        client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"),base_url=os.getenv("OPENAI_BASE_URL"))
+        client = OpenAI(api_key=api_key or os.getenv("OPENAI_API_KEY"), base_url=base_url or os.getenv("OPENAI_BASE_URL"))
     else:
         raise ValueError(f"Invalid provider: {provider}.")
     retries = 0
@@ -105,13 +107,15 @@ def llm_stream_inference_prompt(
     provider: str,
     messages: List[Dict[str, Any]],
     temperature: float = None,
-    enable_thinking: bool = False
+    enable_thinking: bool = False,
+    api_key: str | None = None,
+    base_url: str | None = None,
 ) -> str:
     """
     流式调用
     """
     if provider == "openai":
-        client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"),base_url=os.getenv("OPENAI_BASE_URL"))
+        client = OpenAI(api_key=api_key or os.getenv("OPENAI_API_KEY"), base_url=base_url or os.getenv("OPENAI_BASE_URL"))
     else:
         raise ValueError(f"Invalid provider: {provider}")
 
@@ -184,7 +188,9 @@ def llm_stream_inference_fc(
     messages: List[Dict[str, Any]],
     temperature: float = None,
     tools: Optional[List[Dict]] = None,
-    enable_thinking: bool = False
+    enable_thinking: bool = False,
+    api_key: str | None = None,
+    base_url: str | None = None,
 ) -> Dict[str, Any]:
     """
     通过官方Model预留的Tool接口进行推理 (流式调用)
@@ -196,7 +202,7 @@ def llm_stream_inference_fc(
     }
     """
     if provider == "openai":
-        client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"),base_url=os.getenv("OPENAI_BASE_URL"))
+        client = OpenAI(api_key=api_key or os.getenv("OPENAI_API_KEY"), base_url=base_url or os.getenv("OPENAI_BASE_URL"))
     else:
         raise ValueError(f"Invalid provider: {provider}")
 
