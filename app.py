@@ -117,11 +117,11 @@ def on_env_select(env_choice):
     if env_id is None:
         # 重置环境相关展示与场景下拉
         return (
-            "请选择左侧下拉中的一个环境以查看详情。",
-            "尚未选择环境。",
-            "尚未选择环境。",
-            "尚未选择环境。",
-            gr.update(choices=[], value=None, label="2️⃣ Select Scenario (请先选择环境)"),
+            "Please choose an environment from the dropdown to view details.",
+            "No environment selected.",
+            "No environment selected.",
+            "No environment selected.",
+            gr.update(choices=[], value=None, label="2️⃣ Select Scenario (choose environment first)"),
             "",  # init_config_display
             ""   # task_display
         )
@@ -180,7 +180,7 @@ def on_env_select(env_choice):
         scenario_choices.append(f"Task ID: {task_id}")
 
     if not scenario_choices:
-        scenario_label = "2️⃣ Select Scenario（该环境暂无可用任务）"
+        scenario_label = "2️⃣ Select Scenario (no tasks for this environment)"
         default_scenario = None
         init_config_text = ""
         task_text = ""
@@ -234,11 +234,11 @@ def clear_all():
     """Clear all selections and reset to initial state"""
     return (
         gr.update(value=None, elem_classes=[]),  # env_dropdown
-        "请选择左侧下拉中的一个环境以查看详情。",  # env_info_display
-        "尚未选择环境。",  # state_schema_display
-        "尚未选择环境。",  # tools_schema_display
-        "尚未选择环境。",  # program_impl_display
-        gr.update(choices=[], value=None, label="2️⃣ Select Scenario (请先选择环境)", elem_classes=[]),  # scenario_dropdown
+        "Please choose an environment from the dropdown to view details.",  # env_info_display
+        "No environment selected.",  # state_schema_display
+        "No environment selected.",  # tools_schema_display
+        "No environment selected.",  # program_impl_display
+        gr.update(choices=[], value=None, label="2️⃣ Select Scenario (choose environment first)", elem_classes=[]),  # scenario_dropdown
         "",  # init_config_display
         "",  # task_display
         [],  # trajectory_output
@@ -269,8 +269,8 @@ def format_action_message(step_num, action):
         for k, v in args.items():
             # Truncate long values
             v_str = str(v)
-            if len(v_str) > 200:
-                v_str = v_str[:200] + "..."
+            # if len(v_str) > 200:
+            #     v_str = v_str[:200] + "..."
             args_str += f"- **{k}**: {v_str}\n"
     else:
         args_str = str(args)
@@ -415,7 +415,7 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
     # Validate inputs
     env_id = parse_env_choice(env_choice)
     if not allow_run or env_id is None or not scenario_choice:
-        warn = "### ⚠️ Missing required inputs\n\n请先补全红框内的字段。"
+        warn = "### ⚠️ Missing required inputs\n\nPlease fill the required fields highlighted in red."
         yield [], "", warn, gr.update(visible=False), ""
         return
     
@@ -431,7 +431,7 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
                     task_index = global_idx
                     break
             break
-    
+
     if task_index is None:
         yield [], "", "### ⚠️ Task not found", gr.update(visible=False), ""
         return
@@ -708,7 +708,7 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
                 clear_btn = gr.Button("🔄 Clear All", variant="secondary", size="lg")
             error_display = gr.Markdown("", visible=False)
 
-            download_file = gr.DownloadButton(label="Result JSON Download", variant="primary", visible=False)
+            download_file = gr.DownloadButton(label="Trajectory JSON Download", variant="primary", visible=False)
 
             trajectory_output = gr.Chatbot(
                 label="Trajectory",
@@ -827,17 +827,17 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
 
         messages = []
         if missing_env:
-            messages.append("请选择环境")
+            messages.append("Select environment")
         if missing_scenario:
-            messages.append("请选择场景")
+            messages.append("Select scenario")
         if missing_agent_model:
-            messages.append("填写 Agent 模型")
+            messages.append("Enter agent model")
         if env_mode == "conversation" and missing_user_model:
-            messages.append("填写 User 模型")
+            messages.append("Enter user model")
         if missing_api_key:
-            messages.append("填写共享 API Key")
+            messages.append("Enter shared API Key")
         if missing_base_url:
-            messages.append("填写 Base URL")
+            messages.append("Enter Base URL")
 
         error_msg = "、".join(messages)
         allow_run = len(messages) == 0
@@ -899,4 +899,4 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
 
 
 if __name__ == "__main__":
-    demo.launch(server_name="0.0.0.0", server_port=7860, share=False)
+    demo.launch(server_name="0.0.0.0", server_port=7860, share=True)
