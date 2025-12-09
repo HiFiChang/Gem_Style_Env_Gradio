@@ -244,7 +244,7 @@ def clear_all():
         [],  # trajectory_output
         "Waiting for execution...",  # checkpoint_output
         "Waiting for execution...",  # reward_output
-        gr.update(value=None, visible=False),  # download_file - hide when cleared
+        gr.update(value=None, visible=True, interactive=False),  # download_file - keep visible but disabled
         gr.update(value="", visible=False),  # error_display
         gr.update(value="gpt-4o-mini", elem_classes=[]),  # agent_model
         gr.update(value="gpt-4o-mini", elem_classes=[]),  # user_model
@@ -260,28 +260,31 @@ def format_action_message(step_num, action):
     if not action:
         return ""
     
-    tool_name = action.get('name', 'unknown')
-    args = action.get('arguments', {})
-    
-    # Format arguments nicely
-    args_str = ""
-    if isinstance(args, dict):
-        for k, v in args.items():
-            # Truncate long values
-            v_str = str(v)
-            # if len(v_str) > 200:
-            #     v_str = v_str[:200] + "..."
-            args_str += f"- **{k}**: {v_str}\n"
+    # Keep tool call display concise, e.g.
+    # returndeliveredorderitems(payment method id="credit card 2112420", item ids="4900661478","3614853563", order id="#W6239298")
+    if isinstance(action, dict):
+        tool_name = action.get('name', 'unknown')
+        args = action.get('arguments', {})
+
+        if isinstance(args, dict):
+            # For chat_with_user, show only the user-facing content
+            if tool_name == "chat_with_user" and "content" in args:
+                call_str = str(args.get("content", ""))
+            else:
+                arg_parts = []
+                for k, v in args.items():
+                    v_str = json.dumps(v, ensure_ascii=False) if not isinstance(v, str) else v
+                    arg_parts.append(f'{k}={v_str}')
+                arg_str = ", ".join(arg_parts)
+                call_str = f"{tool_name}({arg_str})"
+        else:
+            arg_str = str(args)
+            call_str = f"{tool_name}({arg_str})"
     else:
-        args_str = str(args)
-    
-    # timestamp = datetime.now().strftime("%H:%M:%S")
-    msg = f"### Agent Action (Step {step_num})\n\n"
-    msg += f"**Tool:** `{tool_name}`\n\n"
-    if args_str:
-        msg += f"**Arguments:**\n{args_str}"
-    
-    return msg
+        call_str = str(action)
+
+    # Render in monospaced block with wrapping to avoid overflow
+    return f'<pre style="white-space: pre-wrap; word-break: break-word; margin: 0;">{call_str}</pre>'
 
 
 def format_observation_message(step_num, observation):
@@ -293,104 +296,31 @@ def format_observation_message(step_num, observation):
     obs_type = 'unknown'
     if isinstance(observation, dict):
         obs_type = observation.get('type', 'unknown')
-        obs_content = observation.get('content', str(observation))
+        obs_content = observation.get('content', observation)
     else:
-        obs_content = str(observation)
-    
-    # timestamp = datetime.now().strftime("%H:%M:%S")
-    msg = f"### Observation (Step {step_num})  "
-    
-    # Add type badge
-    if obs_type == 'tool':
-        msg += "  Tool Response\n\n"
-    elif obs_type == 'user':
-        msg += "  User Response\n\n"
-    elif obs_type != 'unknown':
-        msg += f"**Type:** {obs_type}\n\n"
-    
-    # Try to parse as JSON for better formatting
-    try:
-        import json
-        if isinstance(obs_content, str) and obs_content.strip().startswith('{'):
-            parsed = json.loads(obs_content)
-            
-            # Check if it's a success/error response
-            if isinstance(parsed, dict):
-                if 'success' in parsed:
-                    status = "✅ Success" if parsed['success'] else "❌ Failed"
-                    msg += f"**Status:** {status}\n\n"
-                    
-                    if parsed.get('success'):
-                        if 'data' in parsed:
-                            data = parsed['data']
-                            if isinstance(data, dict):
-                                msg += "**Data:**\n"
-                                for k, v in data.items():
-                                    v_str = json.dumps(v, ensure_ascii=False, indent=2) if isinstance(v, (dict, list)) else str(v)
-                                    if len(v_str) > 300:
-                                        v_str = v_str[:300] + "..."
-                                    msg += f"- **{k}**: {v_str}\n"
-                            elif isinstance(data, list):
-                                msg += f"**Data:** {len(data)} items\n"
-                                if len(data) > 0 and len(data) <= 3:
-                                    msg += f"```json\n{json.dumps(data, ensure_ascii=False, indent=2)}\n```\n"
-                                elif len(data) > 3:
-                                    msg += f"```json\n{json.dumps(data[:3], ensure_ascii=False, indent=2)}\n... ({len(data)-3} more items)\n```\n"
-                            else:
-                                msg += f"**Data:** {data}\n"
-                        
-                        if 'message' in parsed:
-                            msg += f"\n**Message:** {parsed['message']}\n"
-                    else:
-                        if 'error' in parsed:
-                            msg += f"**Error:** {parsed['error']}\n"
-                        if 'message' in parsed:
-                            msg += f"**Message:** {parsed['message']}\n"
-                else:
-                    # Generic JSON object
-                    formatted_json = json.dumps(parsed, ensure_ascii=False, indent=2)
-                    if len(formatted_json) > 1000:
-                        formatted_json = formatted_json[:1000] + "\n... (truncated)"
-                    msg += f"```json\n{formatted_json}\n```"
-            else:
-                # Not a dict, show as is
-                formatted_json = json.dumps(parsed, ensure_ascii=False, indent=2)
-                if len(formatted_json) > 1000:
-                    formatted_json = formatted_json[:1000] + "\n... (truncated)"
-                msg += f"```json\n{formatted_json}\n```"
-        else:
-            # Not JSON or user message
-            if obs_type == 'user':
-                # Special formatting for user conversation
-                if '###STOP###' in obs_content:
-                    msg += "🛑 **Conversation ended by user**\n\n"
-                    obs_content = obs_content.replace('###STOP###', '').strip()
-                
-                if obs_content:
-                    # Format user message as quote
-                    msg += f"{obs_content}"
-            else:
-                # Plain text observation
-                if len(obs_content) > 1000:
-                    obs_content = obs_content[:1000] + "\n... (truncated)"
-                msg += f"```\n{obs_content}\n```"
-    except (json.JSONDecodeError, ValueError):
-        # Failed to parse, show as plain text
-        if obs_type == 'user':
-            # User conversation message
-            if '###STOP###' in obs_content:
-                msg += "🛑 **Conversation ended by user**\n\n"
-                obs_content = obs_content.replace('###STOP###', '').strip()
-            
-            if obs_content:
-                msg += f"{obs_content}"
-        else:
-            if len(obs_content) > 1000:
-                obs_content = obs_content[:1000] + "\n... (truncated)"
-            msg += f"```\n{obs_content}\n```"
-    
-    return msg
+        obs_content = observation
 
+    # Parse/pretty-print content
+    if isinstance(obs_content, str):
+        content_str = obs_content.strip()
+        # Handle stop token for user messages
+        # if obs_type == 'user' and '###STOP###' in content_str:
+        #     content_str = content_str.replace('###STOP###', '').strip()
+        if content_str.startswith("{") or content_str.startswith("["):
+            try:
+                parsed = json.loads(content_str)
+                content_str = json.dumps(parsed, ensure_ascii=False, indent=2)
+            except (json.JSONDecodeError, ValueError):
+                pass
+    else:
+        content_str = json.dumps(obs_content, ensure_ascii=False, indent=2)
+
+    label = "[tool]" if obs_type == "tool" else "[user]" if obs_type == "user" else f"[{obs_type}]"
+    combined = f"{label} {content_str}".strip()
+
+    # Match the action display style: monospaced with wrapping
+    return f'<pre style="white-space: pre-wrap; word-break: break-word; margin: 0;">{combined}</pre>'
+    # return combined
 
 def create_progress_html(pct, desc):
     pct_val = pct * 100
@@ -408,7 +338,8 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
                    shared_api_key, shared_base_url, user_model, 
                    temperature, max_steps, allow_run):
     """Run the agent on the selected environment and scenario with streaming updates"""
-    
+    download_reset = gr.update(value=None, interactive=False, visible=True)
+
     # 固定使用 fc (Function Calling) 模式
     infer_mode = "fc"
     
@@ -416,7 +347,7 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
     env_id = parse_env_choice(env_choice)
     if not allow_run or env_id is None or not scenario_choice:
         warn = "### ⚠️ Missing required inputs\n\nPlease fill the required fields highlighted in red."
-        yield [], "", warn, gr.update(visible=False), ""
+        yield [], "", warn, download_reset, ""
         return
     
     # Find the task
@@ -433,7 +364,7 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
             break
 
     if task_index is None:
-        yield [], "", "### ⚠️ Task not found", gr.update(visible=False), ""
+        yield [], "", "### ⚠️ Task not found", download_reset, ""
         return
     
     history = []
@@ -442,11 +373,11 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
     progress_html = create_progress_html(0, "Starting...")
     
     # Do not show checkpoint/reward placeholders while running; only show final results
-    yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
+    yield history, checkpoint_display, reward_display, download_reset, progress_html
     
     try:
         progress_html = create_progress_html(0.1, "Initializing environment...")
-        yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
+        yield history, checkpoint_display, reward_display, download_reset, progress_html
         
         env_config = {"mode": "train"}
 
@@ -469,7 +400,7 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
             agent_env_name = "custom_non_conversation"
         
         progress_html = create_progress_html(0.2, "Creating agent...")
-        yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
+        yield history, checkpoint_display, reward_display, download_reset, progress_html
         
         # Create agent
         agent = TaskSolveAgent(
@@ -488,18 +419,10 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
         # Reset agent
         agent.reset(task_index=task_index)
         
-        # Show initial observation (Task)
-        initial_obs = agent.current_observation
-        if isinstance(initial_obs, dict):
-            obs_content = initial_obs.get('content', str(initial_obs))
-        else:
-            obs_content = str(initial_obs)
-            
-        pending_obs_msg = f"### 📋 Initial Task\n\n{obs_content}"
-        
-        # Add initial task as user message
-        history.append({"role": "user", "content": pending_obs_msg})
-        yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
+        # Show initial observation exactly as recorded in messages
+        initial_obs_msg = format_observation_message(0, agent.current_observation)
+        history.append({"role": "user", "content": initial_obs_msg})
+        yield history, checkpoint_display, reward_display, download_reset, progress_html
         
         # Run agent step by step
         step_count = 0
@@ -507,7 +430,7 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
         
         while (not agent.terminated) and (not agent.truncated) and (step_count < max_steps_int):
             progress_html = create_progress_html((0.3 + 0.6 * step_count / max_steps_int), f"Step {step_count + 1}/{max_steps_int}...")
-            yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
+            yield history, checkpoint_display, reward_display, download_reset, progress_html
             
             # Execute one step
             observation, reward, terminated, truncated, info, action = agent.step()
@@ -516,15 +439,15 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
             # Add action as assistant message
             action_msg = format_action_message(step_count, action)
             history.append({"role": "assistant", "content": action_msg})
-            yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
+            yield history, checkpoint_display, reward_display, download_reset, progress_html
             
             # Add observation as user message
             obs_msg = format_observation_message(step_count, observation)
             history.append({"role": "user", "content": obs_msg})
-            yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
+            yield history, checkpoint_display, reward_display, download_reset, progress_html
         
         progress_html = create_progress_html(0.95, "Calculating rewards...")
-        yield history, checkpoint_display, reward_display, gr.update(visible=False), progress_html
+        yield history, checkpoint_display, reward_display, download_reset, progress_html
         
         # Now calculate checkpoint results
         checkpoint_rows = []
@@ -640,13 +563,17 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
         reward_display = rows_to_markdown(
             ["Metric", "Value"], reward_rows
         )
-        yield history, checkpoint_display, reward_display, gr.update(value=save_path, visible=True), progress_html
+        yield history, checkpoint_display, reward_display, gr.update(
+            value=save_path,
+            visible=True,
+            interactive=True
+        ), progress_html
         
     except Exception:
         import traceback
         error_msg = f"### ❌ Error\n\n```\n{traceback.format_exc()}\n```"
         history.append({"role": "assistant", "content": error_msg})
-        yield history, "### ❌ Error\nExecution failed", "### ❌ Error\nExecution failed", gr.update(visible=False), ""
+        yield history, "### ❌ Error\nExecution failed", "### ❌ Error\nExecution failed", download_reset, ""
 
 
 # Build Gradio interface
@@ -708,12 +635,17 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
                 clear_btn = gr.Button("🔄 Clear All", variant="secondary", size="lg")
             error_display = gr.Markdown("", visible=False)
 
-            download_file = gr.DownloadButton(label="Trajectory JSON Download", variant="primary", visible=False)
-
             trajectory_output = gr.Chatbot(
                 label="Trajectory",
                 height=600,
                 show_label=False
+            )
+
+            download_file = gr.DownloadButton(
+                label="Trajectory JSON Download",
+                variant="primary",
+                visible=True,
+                interactive=False
             )
 
             gr.Markdown("## Evaluation Checkpoints")
@@ -738,6 +670,7 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
             )
             shared_base_url = gr.Textbox(
                 label="Base URL",
+                value="https://api.openai.com/v1",
                 # placeholder="e.g., https://api.openai.com/v1"
             )
             
