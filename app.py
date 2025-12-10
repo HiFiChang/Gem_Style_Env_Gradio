@@ -22,6 +22,11 @@ HIGHLIGHT_CSS = """
     color: #b91c1c !important;
 }
 
+.scroll-box {
+    max-height: 320px;
+    overflow: auto;
+}
+
 .fancy-table table {
     width: 100%;
     border-collapse: separate;
@@ -142,34 +147,18 @@ def on_env_select(env_choice):
     for rule in env.get('constraints_rules', []):
         env_info += f"- {rule}\n"
     
-    # 2. State Schema
-    state_schema = "### State Space Definition\n\n"
-    for entity in env.get('state_space_definition', []):
-        state_schema += f"**{entity.get('entity', 'Entity')}**\n"
-        state_schema += f"- Attributes: {entity.get('attributes', 'N/A')}\n"
-        state_schema += f"- Description: {entity.get('description', 'N/A')}\n\n"
+    # 2. State Schema (raw JSON for easy copy/reference)
+    state_schema_json = json.dumps(env.get('state_space_definition', []), indent=2, ensure_ascii=False)
+    # state_schema = f"### State Space Definition\n\n```json\n{state_schema_json}\n```"
+    state_schema = f"```json\n{state_schema_json}"
     
-    # 3. Tools Schema
-    tools_schema = "### Available Tools\n\n"
-    for tool in env.get('tools', []):
-        func_info = tool['function']
-        tools_schema += f"**{func_info.get('name', 'N/A')}**\n"
-        tools_schema += f"- Description: {func_info.get('description', 'N/A')}\n"
-        if 'parameters' in func_info:
-            params = func_info['parameters']
-            if 'properties' in params:
-                tools_schema += "- Parameters:\n"
-                for param_name, param_info in params['properties'].items():
-                    param_type = param_info.get('type', 'any')
-                    is_required = param_name in params.get('required', [])
-                    required_mark = " (required)" if is_required else " (optional)"
-                    tools_schema += f"  - `{param_name}` ({param_type}){required_mark}\n"
-            else:
-                tools_schema += f"- Parameters: `{json.dumps(params, ensure_ascii=False)}`\n"
-        tools_schema += "\n"
-    
+    # 3. Tools Schema (raw JSON for easy copy/reference)
+    tools_schema_json = json.dumps(env.get('tools', []), indent=2, ensure_ascii=False)
+    # tools_schema = f"### Available Tools\n\n```json\n{tools_schema_json}\n```"
+    tools_schema = f"```json\n{tools_schema_json}"
+
     # 4. Program Implementation
-    program_impl = f"```python\n{env.get('env_class_code', 'N/A')}\n```"
+    program_impl = f"```python\n{env.get('env_class_code', 'N/A')}\n"
     
     # Update scenario choices
     tasks = TASKS_BY_ENV.get(env_id, [])
@@ -222,7 +211,7 @@ def on_scenario_select(env_choice, scenario_choice):
         return "Task not found", ""
     
     # Display init_config
-    init_config_display = f"### Initial Configuration\n\n```json\n{json.dumps(selected_task.get('init_config', {}), indent=2, ensure_ascii=False)}\n```"
+    init_config_display = f"```json\n{json.dumps(selected_task.get('init_config', {}), indent=2, ensure_ascii=False)}\n"
     
     # Display task
     task_display = f"### Task Description\n\n{selected_task.get('task', 'N/A')}"
@@ -249,7 +238,7 @@ def clear_all():
         gr.update(value="gpt-4o-mini", elem_classes=[]),  # agent_model
         gr.update(value="gpt-4o-mini", elem_classes=[]),  # user_model
         gr.update(value="", elem_classes=[]),  # shared_api_key
-        gr.update(value="", elem_classes=[]),  # shared_base_url
+        gr.update(value="https://api.openai.com/v1", elem_classes=[]),  # shared_base_url
         False,  # allow_run_state
         ""  # progress_output
     )
@@ -315,11 +304,11 @@ def format_observation_message(step_num, observation):
     else:
         content_str = json.dumps(obs_content, ensure_ascii=False, indent=2)
 
-    label = "[tool]" if obs_type == "tool" else "[user]" if obs_type == "user" else f"[{obs_type}]"
-    combined = f"{label} {content_str}".strip()
+    label = "Tool" if obs_type == "tool" else "User" if obs_type == "user" else f"{obs_type}"
+    # combined = f"{label} {content_str}".strip()
 
     # Match the action display style: monospaced with wrapping
-    return f'<pre style="white-space: pre-wrap; word-break: break-word; margin: 0;">{combined}</pre>'
+    return f'{label} Response\n\n<pre style="white-space: pre-wrap; word-break: break-word; margin: 0;background-color: transparent;">{content_str}</pre>'
     # return combined
 
 def create_progress_html(pct, desc):
@@ -599,16 +588,16 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
             
             # Environment Info (collapsible)
             with gr.Accordion("Environment Information", open=False):
-                env_info_display = gr.Markdown("Select an environment to view details")
+                env_info_display = gr.Markdown("Select an environment to view details", elem_classes=["scroll-box"])
             
             with gr.Accordion("State Schema", open=False):
-                state_schema_display = gr.Markdown("Select an environment to view state schema")
+                state_schema_display = gr.Markdown("Select an environment to view state schema", elem_classes=["scroll-box"])
             
             with gr.Accordion("Tools Schema", open=False):
-                tools_schema_display = gr.Markdown("Select an environment to view tools")
+                tools_schema_display = gr.Markdown("Select an environment to view tools", elem_classes=["scroll-box"])
             
             with gr.Accordion("Program Implementation", open=False):
-                program_impl_display = gr.Markdown("Select an environment to view implementation")
+                program_impl_display = gr.Markdown("Select an environment to view implementation", elem_classes=["scroll-box"])
             
             # 2. Select Scenario
             gr.Markdown("---")
@@ -620,10 +609,10 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
             )
 
             with gr.Accordion("Task Description", open=False):
-                task_display = gr.Markdown("Select a scenario to view task")
+                task_display = gr.Markdown("Select a scenario to view task", elem_classes=["scroll-box"])
         
             with gr.Accordion("Initial Configuration", open=False):
-                init_config_display = gr.Markdown("Select a scenario to view configuration")
+                init_config_display = gr.Markdown("Select a scenario to view configuration", elem_classes=["scroll-box"])
             
         # Middle Column: Execution Results
         with gr.Column(scale=2):
@@ -632,7 +621,7 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
             # Control buttons
             with gr.Row():
                 run_btn = gr.Button("▶️ Start Trajectory", variant="primary", size="lg")
-                clear_btn = gr.Button("🔄 Clear All", variant="secondary", size="lg")
+                clear_btn = gr.Button("🔄 Clear", variant="secondary", size="lg")
             error_display = gr.Markdown("", visible=False)
 
             trajectory_output = gr.Chatbot(
