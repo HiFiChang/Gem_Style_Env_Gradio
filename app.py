@@ -4,6 +4,7 @@ import ast
 import os
 import re
 import time
+import html
 from datetime import datetime
 from dotenv import load_dotenv
 from agent.task_solve_agent import TaskSolveAgent
@@ -46,6 +47,59 @@ HIGHLIGHT_CSS = """
     font-size: 12px;
     font-weight: 600;
     background: transparent;
+}
+
+.info-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    padding: 24px;
+    backdrop-filter: blur(4px);
+}
+.info-overlay__panel {
+    background: #fff;
+    color: #0f172a;
+    max-width: 960px;
+    width: min(960px, 100%);
+    max-height: 90vh;
+    border-radius: 16px;
+    box-shadow: 0 20px 60px rgba(15, 23, 42, 0.25);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+.info-overlay__close {
+    background: none;
+    border: none;
+    font-size: 18px;
+    cursor: pointer;
+    padding: 12px 14px;
+    align-self: flex-end;
+}
+.info-overlay__body {
+    padding: 0 24px 24px 24px;
+    overflow: auto;
+}
+.info-overlay__section {
+    margin-bottom: 16px;
+}
+.info-overlay__section h3 {
+    margin-bottom: 8px;
+}
+.info-overlay__code {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 12px;
+    font-family: ui-monospace, SFMono-Regular, SFMono, Menlo, Monaco, Consolas, monospace;
+    font-size: 13px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow: auto;
 }
 """
 
@@ -114,6 +168,81 @@ def rows_to_markdown(headers, rows):
             vals = [str(v) for v in row]
         lines.append("| " + " | ".join(vals) + " |")
     return "\n".join(lines)
+
+
+def build_section_overlay(env_choice, section):
+    """Create HTML overlay content for a specific env section."""
+    env_id = parse_env_choice(env_choice)
+    if env_id is None:
+        body = "<div class='info-overlay__section'><p>Please select an environment first.</p></div>"
+        title = "Info"
+    else:
+        env = ENV_MAP[env_id]
+        title_map = {
+            "state": "State Schema",
+            "tools": "Tools Schema",
+            "program": "Program Implementation",
+        }
+        title = title_map.get(section, "Info")
+
+        if section == "state":
+            code = json.dumps(env.get("state_space_definition", []), ensure_ascii=False, indent=2)
+        elif section == "tools":
+            code = json.dumps(env.get("tools", []), ensure_ascii=False, indent=2)
+        elif section == "program":
+            code = env.get("env_class_code", "")
+        else:
+            code = "Unsupported section"
+
+        code_html = html.escape(code)
+        body = f"<div class='info-overlay__section'><div class='info-overlay__code'>{code_html}</div></div>"
+
+    return f"""
+    <div class="info-overlay" onclick="this.style.display='none'">
+        <div class="info-overlay__panel" onclick="event.stopPropagation()">
+            <div style="display:flex; align-items:center; justify-content: space-between; padding: 8px 12px 0 12px;">
+                <h3 style="margin: 0;">{title}</h3>
+                <button class="info-overlay__close" onclick="this.closest('.info-overlay').style.display='none'">✕</button>
+            </div>
+            <div class="info-overlay__body">
+                {body}
+            </div>
+        </div>
+    </div>
+    """
+
+
+def build_init_overlay(env_choice, scenario_choice):
+    """Fullscreen view for task Initial Configuration."""
+    env_id = parse_env_choice(env_choice)
+    if env_id is None or not scenario_choice:
+        body = "<div class='info-overlay__section'><h3>Initial Configuration</h3><p>Select environment and scenario first.</p></div>"
+    else:
+        task_id = scenario_choice.split(": ", 1)[1].strip() if ": " in scenario_choice else scenario_choice
+        selected_task = None
+        for task in TASKS_BY_ENV.get(env_id, []):
+            if task.get("task_id") == task_id:
+                selected_task = task
+                break
+        if not selected_task:
+            body = "<div class='info-overlay__section'><p>Task not found.</p></div>"
+        else:
+            init_cfg = html.escape(json.dumps(selected_task.get("init_config", {}), ensure_ascii=False, indent=2))
+            body = f"<div class='info-overlay__section'><div class='info-overlay__code'>{init_cfg}</div></div>"
+
+    return f"""
+    <div class="info-overlay" onclick="this.style.display='none'">
+        <div class="info-overlay__panel" onclick="event.stopPropagation()">
+            <div style="display:flex; align-items:center; justify-content: space-between; padding: 8px 12px 0 12px;">
+                <h3 style="margin: 0;">Initial Configuration</h3>
+                <button class="info-overlay__close" onclick="this.closest('.info-overlay').style.display='none'">✕</button>
+            </div>
+            <div class="info-overlay__body">
+                {body}
+            </div>
+        </div>
+    </div>
+    """
 
 
 def on_env_select(env_choice):
@@ -240,7 +369,8 @@ def clear_all():
         gr.update(value="", elem_classes=[]),  # shared_api_key
         gr.update(value="https://api.openai.com/v1", elem_classes=[]),  # shared_base_url
         False,  # allow_run_state
-        ""  # progress_output
+        "",  # progress_output
+        gr.update(value="", visible=False)  # info_overlay
     )
 
 
@@ -273,7 +403,7 @@ def format_action_message(step_num, action):
         call_str = str(action)
 
     # Render in monospaced block with wrapping to avoid overflow
-    return f'<pre style="white-space: pre-wrap; word-break: break-word; margin: 0;">{call_str}</pre>'
+    return f'Agent Action\n\n<pre style="white-space: pre-wrap; word-break: break-word; margin: 0; background-color: transparent;">{call_str}</pre>'
 
 
 def format_observation_message(step_num, observation):
@@ -282,9 +412,9 @@ def format_observation_message(step_num, observation):
         return ""
     
     # Extract observation type and content
-    obs_type = 'unknown'
+    obs_type = 'user'  # Default to user so initial messages render correctly
     if isinstance(observation, dict):
-        obs_type = observation.get('type', 'unknown')
+        obs_type = observation.get('type', 'user')
         obs_content = observation.get('content', observation)
     else:
         obs_content = observation
@@ -308,7 +438,7 @@ def format_observation_message(step_num, observation):
     # combined = f"{label} {content_str}".strip()
 
     # Match the action display style: monospaced with wrapping
-    return f'{label} Response\n\n<pre style="white-space: pre-wrap; word-break: break-word; margin: 0;background-color: transparent;">{content_str}</pre>'
+    return f'{label}\n\n<pre style="white-space: pre-wrap; word-break: break-word; margin: 0; background-color: transparent;">{content_str}</pre>'
     # return combined
 
 def create_progress_html(pct, desc):
@@ -318,9 +448,28 @@ def create_progress_html(pct, desc):
         <div style="width: 100%; background-color: #e5e7eb; border-radius: 9999px; height: 8px;">
             <div style="background-color: #F97316; height: 8px; border-radius: 9999px; width: {pct_val}%;"></div>
         </div>
-        <div style="margin-top: 4px; font-size: 12px; color: #6b7280; text-align: right;">{desc}</div>
+    <div style="margin-top: 4px; font-size: 12px; color: #6b7280; text-align: right;">{desc}</div>
     </div>
     """
+
+
+def open_overlay_section(env_choice, section):
+    # Append a unique marker each time to force rerender so inline display:none does not persist.
+    overlay_html = build_section_overlay(env_choice, section) + f"<!-- {time.time()} -->"
+    return gr.update(value=overlay_html, visible=True)
+
+def open_overlay_state(env_choice):
+    return open_overlay_section(env_choice, "state")
+
+def open_overlay_tools(env_choice):
+    return open_overlay_section(env_choice, "tools")
+
+def open_overlay_program(env_choice):
+    return open_overlay_section(env_choice, "program")
+
+def open_overlay_init(env_choice, scenario_choice):
+    overlay_html = build_init_overlay(env_choice, scenario_choice) + f"<!-- {time.time()} -->"
+    return gr.update(value=overlay_html, visible=True)
 
 
 def run_trajectory(env_choice, scenario_choice, env_mode, agent_model, 
@@ -591,13 +740,26 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
                 env_info_display = gr.Markdown("Select an environment to view details", elem_classes=["scroll-box"])
             
             with gr.Accordion("State Schema", open=False):
-                state_schema_display = gr.Markdown("Select an environment to view state schema", elem_classes=["scroll-box"])
-            
+                with gr.Row():
+                    with gr.Column(scale=1, min_width=60):
+                        state_schema_popout = gr.Button("🗖 Fullscreen", size="sm", variant="secondary")
+                    with gr.Column(scale=8):
+                        state_schema_display = gr.Markdown("Select an environment to view state schema", elem_classes=["scroll-box"])
+                                
             with gr.Accordion("Tools Schema", open=False):
-                tools_schema_display = gr.Markdown("Select an environment to view tools", elem_classes=["scroll-box"])
+                with gr.Row():
+                    with gr.Column(scale=1, min_width=60):
+                        tools_schema_popout = gr.Button("🗖 Fullscreen", size="sm", variant="secondary")
+                    with gr.Column(scale=8):
+                        tools_schema_display = gr.Markdown("Select an environment to view tools", elem_classes=["scroll-box"])
+                    
             
             with gr.Accordion("Program Implementation", open=False):
-                program_impl_display = gr.Markdown("Select an environment to view implementation", elem_classes=["scroll-box"])
+                with gr.Row():
+                    with gr.Column(scale=1, min_width=60):
+                        program_impl_popout = gr.Button("🗖 Fullscreen", size="sm", variant="secondary")
+                    with gr.Column(scale=8):
+                        program_impl_display = gr.Markdown("Select an environment to view implementation", elem_classes=["scroll-box"])
             
             # 2. Select Scenario
             gr.Markdown("---")
@@ -612,8 +774,12 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
                 task_display = gr.Markdown("Select a scenario to view task", elem_classes=["scroll-box"])
         
             with gr.Accordion("Initial Configuration", open=False):
-                init_config_display = gr.Markdown("Select a scenario to view configuration", elem_classes=["scroll-box"])
-            
+                with gr.Row():
+                    with gr.Column(scale=1, min_width=60):
+                        init_config_popout = gr.Button("🗖 Fullscreen", size="sm", variant="secondary")
+                    with gr.Column(scale=8):
+                        init_config_display = gr.Markdown("Select a scenario to view configuration", elem_classes=["scroll-box"])
+                                
         # Middle Column: Execution Results
         with gr.Column(scale=2):
             gr.Markdown("## Execution")
@@ -707,7 +873,8 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
             
             progress_output = gr.HTML(visible=True)
             reward_output = gr.Markdown("Waiting for execution...", elem_classes=["fancy-table"])
-            
+
+    info_overlay = gr.HTML("", visible=False)
 
             
 
@@ -724,11 +891,35 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
                 program_impl_display, scenario_dropdown,
                 init_config_display, task_display]
     )
-    
+
     scenario_dropdown.change(
         fn=on_scenario_select,
         inputs=[env_dropdown, scenario_dropdown],
         outputs=[init_config_display, task_display]
+    )
+    state_schema_popout.click(
+        fn=open_overlay_state,
+        inputs=[env_dropdown],
+        outputs=[info_overlay],
+        queue=False
+    )
+    tools_schema_popout.click(
+        fn=open_overlay_tools,
+        inputs=[env_dropdown],
+        outputs=[info_overlay],
+        queue=False
+    )
+    program_impl_popout.click(
+        fn=open_overlay_program,
+        inputs=[env_dropdown],
+        outputs=[info_overlay],
+        queue=False
+    )
+    init_config_popout.click(
+        fn=open_overlay_init,
+        inputs=[env_dropdown, scenario_dropdown],
+        outputs=[info_overlay],
+        queue=False
     )
     
     env_mode.change(
@@ -816,7 +1007,7 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
                 program_impl_display, scenario_dropdown, init_config_display, task_display,
                 trajectory_output, checkpoint_output, reward_output, download_file,
                 error_display, agent_model, user_model,
-                shared_api_key, shared_base_url, allow_run_state, progress_output]
+                shared_api_key, shared_base_url, allow_run_state, progress_output, info_overlay]
     )
 
 
