@@ -212,6 +212,74 @@ def build_section_overlay(env_choice, section):
     """
 
 
+def build_env_info_overlay(env_choice):
+    """Fullscreen view for environment information."""
+    env_id = parse_env_choice(env_choice)
+    if env_id is None:
+        body = "<div class='info-overlay__section'><p>Please select an environment first.</p></div>"
+        title = "Environment Information"
+    else:
+        env = ENV_MAP.get(env_id, {})
+        rules = "\n".join([f"- {r}" for r in env.get("constraints_rules", [])])
+        info_text = (
+            f"Env ID: {env.get('env_id', 'N/A')}\n"
+            f"Name: {env.get('env_class_name', 'N/A')}\n\n"
+            f"Description:\n{env.get('environment_introduction', 'N/A')}\n\n"
+            f"Environment Rules:\n{rules or 'N/A'}"
+        )
+        info_html = html.escape(info_text)
+        body = f"<div class='info-overlay__section'><div class='info-overlay__code'>{info_html}</div></div>"
+        title = "Environment Information"
+
+    return f"""
+    <div class="info-overlay" onclick="this.style.display='none'">
+        <div class="info-overlay__panel" onclick="event.stopPropagation()">
+            <div style="display:flex; align-items:center; justify-content: space-between; padding: 8px 12px 0 12px;">
+                <h3 style="margin: 0;">{title}</h3>
+                <button class="info-overlay__close" onclick="this.closest('.info-overlay').style.display='none'">✕</button>
+            </div>
+            <div class="info-overlay__body">
+                {body}
+            </div>
+        </div>
+    </div>
+    """
+
+
+def build_task_overlay(env_choice, scenario_choice):
+    """Fullscreen view for task description."""
+    env_id = parse_env_choice(env_choice)
+    if env_id is None or not scenario_choice:
+        body = "<div class='info-overlay__section'><p>Select environment and scenario first.</p></div>"
+    else:
+        task_id = scenario_choice.split(": ", 1)[1].strip() if ": " in scenario_choice else scenario_choice
+        selected_task = None
+        for task in TASKS_BY_ENV.get(env_id, []):
+            if task.get("task_id") == task_id:
+                selected_task = task
+                break
+        if not selected_task:
+            body = "<div class='info-overlay__section'><p>Task not found.</p></div>"
+        else:
+            task_desc = selected_task.get("task", "N/A")
+            task_html = html.escape(task_desc)
+            body = f"<div class='info-overlay__section'><div class='info-overlay__code'>{task_html}</div></div>"
+
+    return f"""
+    <div class="info-overlay" onclick="this.style.display='none'">
+        <div class="info-overlay__panel" onclick="event.stopPropagation()">
+            <div style="display:flex; align-items:center; justify-content: space-between; padding: 8px 12px 0 12px;">
+                <h3 style="margin: 0;">Task Description</h3>
+                <button class="info-overlay__close" onclick="this.closest('.info-overlay').style.display='none'">✕</button>
+            </div>
+            <div class="info-overlay__body">
+                {body}
+            </div>
+        </div>
+    </div>
+    """
+
+
 def build_init_overlay(env_choice, scenario_choice):
     """Fullscreen view for task Initial Configuration."""
     env_id = parse_env_choice(env_choice)
@@ -456,6 +524,14 @@ def create_progress_html(pct, desc):
 def open_overlay_section(env_choice, section):
     # Append a unique marker each time to force rerender so inline display:none does not persist.
     overlay_html = build_section_overlay(env_choice, section) + f"<!-- {time.time()} -->"
+    return gr.update(value=overlay_html, visible=True)
+
+def open_overlay_env_info(env_choice):
+    overlay_html = build_env_info_overlay(env_choice) + f"<!-- {time.time()} -->"
+    return gr.update(value=overlay_html, visible=True)
+
+def open_overlay_task(env_choice, scenario_choice):
+    overlay_html = build_task_overlay(env_choice, scenario_choice) + f"<!-- {time.time()} -->"
     return gr.update(value=overlay_html, visible=True)
 
 def open_overlay_state(env_choice):
@@ -737,7 +813,11 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
             
             # Environment Info (collapsible)
             with gr.Accordion("Environment Information", open=False):
-                env_info_display = gr.Markdown("Select an environment to view details", elem_classes=["scroll-box"])
+                with gr.Row():
+                    with gr.Column(scale=1, min_width=60):
+                        env_info_popout = gr.Button("🗖 Fullscreen", size="sm", variant="secondary")
+                    with gr.Column(scale=8):
+                        env_info_display = gr.Markdown("Select an environment to view details", elem_classes=["scroll-box"])
             
             with gr.Accordion("State Schema", open=False):
                 with gr.Row():
@@ -771,7 +851,11 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
             )
 
             with gr.Accordion("Task Description", open=False):
-                task_display = gr.Markdown("Select a scenario to view task", elem_classes=["scroll-box"])
+                with gr.Row():
+                    with gr.Column(scale=1, min_width=60):
+                        task_popout = gr.Button("🗖 Fullscreen", size="sm", variant="secondary")
+                    with gr.Column(scale=8):
+                        task_display = gr.Markdown("Select a scenario to view task", elem_classes=["scroll-box"])
         
             with gr.Accordion("Initial Configuration", open=False):
                 with gr.Row():
@@ -903,6 +987,12 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
         outputs=[info_overlay],
         queue=False
     )
+    env_info_popout.click(
+        fn=open_overlay_env_info,
+        inputs=[env_dropdown],
+        outputs=[info_overlay],
+        queue=False
+    )
     tools_schema_popout.click(
         fn=open_overlay_tools,
         inputs=[env_dropdown],
@@ -917,6 +1007,12 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
     )
     init_config_popout.click(
         fn=open_overlay_init,
+        inputs=[env_dropdown, scenario_dropdown],
+        outputs=[info_overlay],
+        queue=False
+    )
+    task_popout.click(
+        fn=open_overlay_task,
         inputs=[env_dropdown, scenario_dropdown],
         outputs=[info_overlay],
         queue=False
