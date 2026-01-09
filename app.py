@@ -313,6 +313,52 @@ def build_init_overlay(env_choice, scenario_choice):
     """
 
 
+def build_reward_overlay(env_choice, scenario_choice):
+    """Fullscreen view for Reward Functions."""
+    env_id = parse_env_choice(env_choice)
+    if env_id is None or not scenario_choice:
+        body = "<div class='info-overlay__section'><h3>Reward Functions</h3><p>Select environment and scenario first.</p></div>"
+    else:
+        task_id = scenario_choice.split(": ", 1)[1].strip() if ": " in scenario_choice else scenario_choice
+        selected_task = None
+        for task in TASKS_BY_ENV.get(env_id, []):
+            if task.get("task_id") == task_id:
+                selected_task = task
+                break
+        if not selected_task:
+            body = "<div class='info-overlay__section'><p>Task not found.</p></div>"
+        else:
+            checklist = selected_task.get("checklist_with_func", [])
+            
+            table_html = "<table class='fancy-table' style='width:100%; text-align:left;'>"
+            table_html += "<thead><tr><th>#</th><th>Checkpoint Description</th><th>Function</th></tr></thead><tbody>"
+            for idx, item in enumerate(checklist):
+                func_code = item.get('check_func', '')
+                desc = html.escape(item.get('check_item', ''))
+                # limit func code display
+                func_trunc = html.escape(func_code[:100] + "..." if len(func_code) > 100 else func_code)
+                table_html += f"<tr><td>{idx+1}</td><td>{desc}</td><td><pre style='margin:0; font-size:11px'>{func_trunc}</pre></td></tr>"
+            table_html += "</tbody></table>"
+            
+            body = f"<div class='info-overlay__section'>{table_html}</div>"
+
+    return f"""
+    <div class="info-overlay" onclick="this.style.display='none'">
+        <div class="info-overlay__panel" onclick="event.stopPropagation()">
+            <div style="display:flex; align-items:center; justify-content: space-between; padding: 8px 12px 0 12px;">
+                <h3 style="margin: 0;">Reward Functions</h3>
+                <button class="info-overlay__close" onclick="this.closest('.info-overlay').style.display='none'">✕</button>
+            </div>
+            <div class="info-overlay__body">
+                {body}
+            </div>
+        </div>
+    </div>
+    """
+
+
+
+
 def on_env_select(env_choice):
     """When environment is selected, display env info and update scenario choices"""
     env_id = parse_env_choice(env_choice)
@@ -325,7 +371,8 @@ def on_env_select(env_choice):
             "No environment selected.",
             gr.update(choices=[], value=None, label="2️⃣ Select Scenario (choose environment first)"),
             "",  # init_config_display
-            ""   # task_display
+            "",  # task_display
+            ""   # reward_display
         )
 
     env = ENV_MAP[env_id]
@@ -370,6 +417,7 @@ def on_env_select(env_choice):
         default_scenario = None
         init_config_text = ""
         task_text = ""
+        reward_text = ""
     else:
         scenario_label = "2️⃣ Select Scenario"
         default_scenario = scenario_choices[0]  # 默认选择第一个
@@ -377,6 +425,13 @@ def on_env_select(env_choice):
         # 获取第一个任务的详细信息
         init_config_text = f"### Initial Configuration\n\n```json\n{json.dumps(tasks[0].get('init_config', {}), indent=2, ensure_ascii=False)}\n```"
         task_text = f"### Task Description\n\n{tasks[0].get('task', 'N/A')}"
+        
+        checklist = tasks[0].get('checklist_with_func', [])
+        headers = ["#", "Checkpoint Description"]
+        rows = []
+        for idx, item in enumerate(checklist):
+            rows.append({"#": idx + 1, "Checkpoint Description": item.get('check_item', '')})
+        reward_text = rows_to_markdown(headers, rows)
 
     return (
         env_info,
@@ -385,7 +440,8 @@ def on_env_select(env_choice):
         program_impl,
         gr.update(choices=scenario_choices, value=default_scenario, label=scenario_label),
         init_config_text,  # 初始配置
-        task_text  # 任务描述
+        task_text,  # 任务描述
+        reward_text # 奖励函数
     )
 
 
@@ -393,7 +449,7 @@ def on_scenario_select(env_choice, scenario_choice):
     """When scenario is selected, display init_config and task"""
     env_id = parse_env_choice(env_choice)
     if env_id is None or not scenario_choice:
-        return "", ""
+        return "", "", ""
     
     # Find the task
     task_id = scenario_choice.split(": ")[1].strip()
@@ -405,7 +461,7 @@ def on_scenario_select(env_choice, scenario_choice):
             break
     
     if not selected_task:
-        return "Task not found", ""
+        return "Task not found", "", ""
     
     # Display init_config
     init_config_display = f"```json\n{json.dumps(selected_task.get('init_config', {}), indent=2, ensure_ascii=False)}\n"
@@ -413,7 +469,14 @@ def on_scenario_select(env_choice, scenario_choice):
     # Display task
     task_display = f"### Task Description\n\n{selected_task.get('task', 'N/A')}"
     
-    return init_config_display, task_display
+    checklist = selected_task.get('checklist_with_func', [])
+    headers = ["#", "Checkpoint Description"]
+    rows = []
+    for idx, item in enumerate(checklist):
+        rows.append({"#": idx + 1, "Checkpoint Description": item.get('check_item', '')})
+    reward_text = rows_to_markdown(headers, rows)
+    
+    return init_config_display, task_display, reward_text
 
 
 def clear_all():
@@ -427,6 +490,7 @@ def clear_all():
         gr.update(choices=[], value=None, label="2️⃣ Select Scenario (choose environment first)", elem_classes=[]),  # scenario_dropdown
         "",  # init_config_display
         "",  # task_display
+        "",  # reward_display
         [],  # trajectory_output
         "Waiting for execution...",  # checkpoint_output
         "Waiting for execution...",  # reward_output
@@ -545,6 +609,11 @@ def open_overlay_program(env_choice):
 
 def open_overlay_init(env_choice, scenario_choice):
     overlay_html = build_init_overlay(env_choice, scenario_choice) + f"<!-- {time.time()} -->"
+    return gr.update(value=overlay_html, visible=True)
+
+
+def open_overlay_reward(env_choice, scenario_choice):
+    overlay_html = build_reward_overlay(env_choice, scenario_choice) + f"<!-- {time.time()} -->"
     return gr.update(value=overlay_html, visible=True)
 
 
@@ -863,6 +932,13 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
                         init_config_popout = gr.Button("🗖 Fullscreen", size="sm", variant="secondary")
                     with gr.Column(scale=8):
                         init_config_display = gr.Markdown("Select a scenario to view configuration", elem_classes=["scroll-box"])
+            
+            with gr.Accordion("Reward Functions (Checklist)", open=False):
+                with gr.Row():
+                    with gr.Column(scale=1, min_width=60):
+                        reward_popout = gr.Button("🗖 Fullscreen", size="sm", variant="secondary")
+                    with gr.Column(scale=8):
+                        reward_display = gr.Markdown("Select a scenario to view reward functions", elem_classes=["scroll-box"])
                                 
         # Middle Column: Execution Results
         with gr.Column(scale=2):
@@ -973,13 +1049,13 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
         inputs=[env_dropdown],
         outputs=[env_info_display, state_schema_display, tools_schema_display, 
                 program_impl_display, scenario_dropdown,
-                init_config_display, task_display]
+                init_config_display, task_display, reward_display]
     )
 
     scenario_dropdown.change(
         fn=on_scenario_select,
         inputs=[env_dropdown, scenario_dropdown],
-        outputs=[init_config_display, task_display]
+        outputs=[init_config_display, task_display, reward_display]
     )
     state_schema_popout.click(
         fn=open_overlay_state,
@@ -1013,6 +1089,12 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
     )
     task_popout.click(
         fn=open_overlay_task,
+        inputs=[env_dropdown, scenario_dropdown],
+        outputs=[info_overlay],
+        queue=False
+    )
+    reward_popout.click(
+        fn=open_overlay_reward,
         inputs=[env_dropdown, scenario_dropdown],
         outputs=[info_overlay],
         queue=False
@@ -1101,6 +1183,7 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
         inputs=[],
         outputs=[env_dropdown, env_info_display, state_schema_display, tools_schema_display,
                 program_impl_display, scenario_dropdown, init_config_display, task_display,
+                reward_display,
                 trajectory_output, checkpoint_output, reward_output, download_file,
                 error_display, agent_model, user_model,
                 shared_api_key, shared_base_url, allow_run_state, progress_output, info_overlay]
