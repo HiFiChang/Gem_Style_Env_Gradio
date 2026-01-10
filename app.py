@@ -134,21 +134,34 @@ ENV_MAP = {env["env_id"]: env for env in ENV_DATA}
 
 # Group tasks by env_id
 TASKS_BY_ENV = {}
+ENVS_WITH_RL = set()
+ENVS_WITH_SFT = set()
+
 for task in TASK_DATA:
     env_id = task["env_id"]
     if env_id not in TASKS_BY_ENV:
         TASKS_BY_ENV[env_id] = []
     TASKS_BY_ENV[env_id].append(task)
+    
+    if task.get("is_sft"):
+        ENVS_WITH_SFT.add(env_id)
+    else:
+        ENVS_WITH_RL.add(env_id)
 
 
-def get_env_choices():
-    """Get list of environment choices for dropdown"""
+def get_env_choices(task_type="RL"):
+    """Get list of environment choices for dropdown, filtered by task type"""
     choices = []
+    
+    target_envs = ENVS_WITH_RL if task_type == "RL" else ENVS_WITH_SFT
+    
     for env in ENV_DATA:
         env_id = env["env_id"]
-        # env_name = env.get("env_class_name", f"Env_{env_id}")
+        # Only include if environment has tasks of selected type
+        if env_id not in target_envs:
+            continue
+            
         summary = env.get("environment_summary", "")
-        # choices.append(f"{env_id}: {env_name} - {summary}")
         choices.append(f"{env_id}: {summary}")
     return choices
 
@@ -344,7 +357,7 @@ def build_reward_overlay(env_choice, scenario_choice):
         if not selected_task:
             body = "<div class='info-overlay__section'><p>Task not found.</p></div>"
         elif selected_task.get("is_sft"):
-            body = "<div class='info-overlay__section'><p>出于成本考虑，没有为SFT环境生成验证函数。</p></div>"
+            body = "<div class='info-overlay__section'><p>Due to cost considerations, validation functions were not generated for the SFT environment.</p></div>"
         else:
             checklist = selected_task.get("checklist_with_func", [])
             
@@ -377,7 +390,7 @@ def build_reward_overlay(env_choice, scenario_choice):
 
 
 
-def on_env_select(env_choice):
+def on_env_select(env_choice, task_type="RL"):
     """When environment is selected, display env info and update scenario choices"""
     env_id = parse_env_choice(env_choice)
     if env_id is None:
@@ -423,7 +436,14 @@ def on_env_select(env_choice):
     program_impl = f"```python\n{env.get('env_class_code', 'N/A')}\n"
     
     # Update scenario choices
-    tasks = TASKS_BY_ENV.get(env_id, [])
+    all_tasks = TASKS_BY_ENV.get(env_id, [])
+    # Filter tasks by type
+    tasks = []
+    is_sft_mode = (task_type == "SFT")
+    for t in all_tasks:
+        if t.get("is_sft", False) == is_sft_mode:
+            tasks.append(t)
+
     scenario_choices = []
     for task in tasks:
         task_id = task.get('task_id', 'N/A')
@@ -431,7 +451,7 @@ def on_env_select(env_choice):
         scenario_choices.append(f"Task ID: {task_id}")
 
     if not scenario_choices:
-        scenario_label = "2️⃣ Select Scenario (no tasks for this environment)"
+        scenario_label = f"2️⃣ Select Scenario (no {task_type} tasks for this environment)"
         default_scenario = None
         init_config_text = ""
         task_text = ""
@@ -444,12 +464,15 @@ def on_env_select(env_choice):
         init_config_text = f"### Initial Configuration\n\n```json\n{json.dumps(tasks[0].get('init_config', {}), indent=2, ensure_ascii=False)}\n```"
         task_text = f"### Task Description\n\n{tasks[0].get('task', 'N/A')}"
         
-        checklist = tasks[0].get('checklist_with_func', [])
-        headers = ["#", "Checkpoint Description"]
-        rows = []
-        for idx, item in enumerate(checklist):
-            rows.append({"#": idx + 1, "Checkpoint Description": item.get('check_item', '')})
-        reward_text = rows_to_markdown(headers, rows)
+        if tasks[0].get("is_sft"):
+             reward_text = "Due to cost considerations, validation functions were not generated for the SFT environment."
+        else:
+            checklist = tasks[0].get('checklist_with_func', [])
+            headers = ["#", "Checkpoint Description"]
+            rows = []
+            for idx, item in enumerate(checklist):
+                rows.append({"#": idx + 1, "Checkpoint Description": item.get('check_item', '')})
+            reward_text = rows_to_markdown(headers, rows)
 
     return (
         env_info,
@@ -488,7 +511,7 @@ def on_scenario_select(env_choice, scenario_choice):
     task_display = f"### Task Description\n\n{selected_task.get('task', 'N/A')}"
     
     if selected_task.get("is_sft"):
-        reward_text = "出于成本考虑，没有为SFT环境生成验证函数。"
+        reward_text = "Due to cost considerations, validation functions were not generated for the SFT environment."
     else:
         checklist = selected_task.get('checklist_with_func', [])
         headers = ["#", "Checkpoint Description"]
@@ -517,8 +540,8 @@ def clear_all():
         "Waiting for execution...",  # reward_output
         gr.update(value=None, visible=True, interactive=False),  # download_file - keep visible but disabled
         gr.update(value="", visible=False),  # error_display
-        gr.update(value="gpt-4o-mini", elem_classes=[]),  # agent_model
-        gr.update(value="gpt-4o-mini", elem_classes=[]),  # user_model
+        gr.update(value="gpt-4.1", elem_classes=[]),  # agent_model
+        gr.update(value="gpt-4.1", elem_classes=[]),  # user_model
         gr.update(value="", elem_classes=[]),  # shared_api_key
         gr.update(value="https://api.openai.com/v1", elem_classes=[]),  # shared_base_url
         False,  # allow_run_state
@@ -773,7 +796,7 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
         reward_rows.append({"Metric": "Truncated", "Value": "Yes" if agent.truncated else "No"})
 
         if is_sft:
-            reward_rows.append({"Metric": "Evaluation", "Value": "Skipped (SFT)"})
+            reward_rows.append({"Metric": "Evaluation", "Value": "Skipped"})
             reward_rows.append({"Metric": "Final Reward", "Value": "N/A"})
         else:
             checklist = task_item.get('checklist_with_func', [])
@@ -875,9 +898,13 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
             json.dump(result_data, f, indent=4, ensure_ascii=False)
         
         # Final yield with all completed info and file path for download
-        checkpoint_display = rows_to_markdown(
-            ["#", "Checkpoint Description", "Status", "Score"], checkpoint_rows
-        )
+        if is_sft:
+             checkpoint_display = "Due to cost considerations, validation functions were not generated for the SFT environment."
+        else:
+            checkpoint_display = rows_to_markdown(
+                ["#", "Checkpoint Description", "Status", "Score"], checkpoint_rows
+            )
+        
         reward_display = rows_to_markdown(
             ["Metric", "Value"], reward_rows
         )
@@ -895,9 +922,13 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
 
 
 # Build Gradio interface
-with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
-    gr.Markdown("# Agent Synthetic Environment Test Platform")
-    # gr.Markdown("Test and visualize AI agents in synthetic environments with custom scenarios")
+with gr.Blocks(title=" Play with EnvScaler Environment") as demo:
+    with gr.Row():
+        with gr.Column(scale=0, min_width=100):
+            gr.Image(value="logo.jpg", show_label=False, container=False, interactive=False, buttons=list())
+        with gr.Column(scale=20):
+            gr.Markdown("# Play with EnvScaler Environment\nGithub: https://github.com/RUC-NLPIR/EnvScaler")
+    
     gr.HTML(f"<style>{HIGHLIGHT_CSS}</style>")
     
     with gr.Row():
@@ -905,10 +936,18 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
         with gr.Column(scale=1):
             gr.Markdown("## Environment & Scenario")
             
+            task_type_radio = gr.Radio(
+                choices=["RL", "SFT"],
+                value="RL",
+                # label="Task Type"
+                label="1️⃣ Select Environment",   
+            )
+
             # 1. Select Environment
             env_dropdown = gr.Dropdown(
-                choices=get_env_choices(),
-                label="1️⃣ Select Environment",
+                choices=get_env_choices("RL"),
+                # label="1️⃣ Select Environment",
+                show_label=False,
                 interactive=True,
                 allow_custom_value=False,
                 filterable=False,
@@ -919,21 +958,21 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
             with gr.Accordion("Environment Information", open=False):
                 with gr.Row():
                     with gr.Column(scale=1, min_width=60):
-                        env_info_popout = gr.Button("🗖 Fullscreen", size="sm", variant="secondary")
+                        env_info_popout = gr.Button("Fullscreen", size="sm", variant="secondary")
                     with gr.Column(scale=8):
                         env_info_display = gr.Markdown("Select an environment to view details", elem_classes=["scroll-box"])
             
             with gr.Accordion("State Schema", open=False):
                 with gr.Row():
                     with gr.Column(scale=1, min_width=60):
-                        state_schema_popout = gr.Button("🗖 Fullscreen", size="sm", variant="secondary")
+                        state_schema_popout = gr.Button("Fullscreen", size="sm", variant="secondary")
                     with gr.Column(scale=8):
                         state_schema_display = gr.Markdown("Select an environment to view state schema", elem_classes=["scroll-box"])
                                 
             with gr.Accordion("Tools Schema", open=False):
                 with gr.Row():
                     with gr.Column(scale=1, min_width=60):
-                        tools_schema_popout = gr.Button("🗖 Fullscreen", size="sm", variant="secondary")
+                        tools_schema_popout = gr.Button("Fullscreen", size="sm", variant="secondary")
                     with gr.Column(scale=8):
                         tools_schema_display = gr.Markdown("Select an environment to view tools", elem_classes=["scroll-box"])
                     
@@ -941,7 +980,7 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
             with gr.Accordion("Program Implementation", open=False):
                 with gr.Row():
                     with gr.Column(scale=1, min_width=60):
-                        program_impl_popout = gr.Button("🗖 Fullscreen", size="sm", variant="secondary")
+                        program_impl_popout = gr.Button("Fullscreen", size="sm", variant="secondary")
                     with gr.Column(scale=8):
                         program_impl_display = gr.Markdown("Select an environment to view implementation", elem_classes=["scroll-box"])
             
@@ -957,21 +996,21 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
             with gr.Accordion("Task Description", open=False):
                 with gr.Row():
                     with gr.Column(scale=1, min_width=60):
-                        task_popout = gr.Button("🗖 Fullscreen", size="sm", variant="secondary")
+                        task_popout = gr.Button("Fullscreen", size="sm", variant="secondary")
                     with gr.Column(scale=8):
                         task_display = gr.Markdown("Select a scenario to view task", elem_classes=["scroll-box"])
         
             with gr.Accordion("Initial Configuration", open=False):
                 with gr.Row():
                     with gr.Column(scale=1, min_width=60):
-                        init_config_popout = gr.Button("🗖 Fullscreen", size="sm", variant="secondary")
+                        init_config_popout = gr.Button("Fullscreen", size="sm", variant="secondary")
                     with gr.Column(scale=8):
                         init_config_display = gr.Markdown("Select a scenario to view configuration", elem_classes=["scroll-box"])
             
-            with gr.Accordion("Reward Functions (Checklist)", open=False):
+            with gr.Accordion("Reward Functions", open=False):
                 with gr.Row():
                     with gr.Column(scale=1, min_width=60):
-                        reward_popout = gr.Button("🗖 Fullscreen", size="sm", variant="secondary")
+                        reward_popout = gr.Button("Fullscreen", size="sm", variant="secondary")
                     with gr.Column(scale=8):
                         reward_display = gr.Markdown("Select a scenario to view reward functions", elem_classes=["scroll-box"])
                                 
@@ -1046,12 +1085,12 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
             # Agent Model Settings (可折叠)
             agent_model = gr.Textbox(
                 label="Agent Model",
-                value="gpt-4o-mini",
+                value="gpt-4.1",
             )
 
             user_model = gr.Textbox(
                 label="User Model",
-                value="gpt-4o-mini",
+                value="gpt-4.1",
                 visible=True
             )
 
@@ -1077,11 +1116,33 @@ with gr.Blocks(title=" Agent Synthetic Environment Test Platform") as demo:
     # Function to toggle user model section
     def toggle_user_model(mode):
         return gr.update(visible=(mode == "conversation"))
+        
+    def on_task_type_change(task_type):
+        new_choices = get_env_choices(task_type)
+        return (
+            gr.update(choices=new_choices, value=None),
+            "Please choose an environment from the dropdown to view details.",
+            "No environment selected.",
+            "No environment selected.",
+            "No environment selected.",
+            gr.update(choices=[], value=None, label=f"2️⃣ Select Scenario (choose environment first)"),
+            "",
+            "",
+            ""
+        )
+    
+    task_type_radio.change(
+        fn=on_task_type_change,
+        inputs=[task_type_radio],
+        outputs=[env_dropdown, env_info_display, state_schema_display, tools_schema_display, 
+                program_impl_display, scenario_dropdown,
+                init_config_display, task_display, reward_display]
+    )
     
     # Event handlers
     env_dropdown.change(
         fn=on_env_select,
-        inputs=[env_dropdown],
+        inputs=[env_dropdown, task_type_radio],
         outputs=[env_info_display, state_schema_display, tools_schema_display, 
                 program_impl_display, scenario_dropdown,
                 init_config_display, task_display, reward_display]
