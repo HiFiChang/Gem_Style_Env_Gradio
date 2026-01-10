@@ -104,14 +104,30 @@ HIGHLIGHT_CSS = """
 """
 
 # Load data
-ENV_DATA_PATH = "gem_custom_env/data/env_v1_85_brief.json"
-TASK_DATA_PATH = "gem_custom_env/data/task_v2_gpt5_2550_w_checklist.json"
+ENV_DATA_PATH = "gem_custom_env/data/191_env_metadata.json"
+TASK_DATA_RL_PATH = "gem_custom_env/data/envscaler_rl_scenario_metadata_processed.json"
+TASK_DATA_SFT_PATH = "gem_custom_env/data/envscaler_sft_scenario_metadata_processed.json"
 
 with open(ENV_DATA_PATH, "r", encoding="utf-8") as f:
-    ENV_DATA = json.load(f)
+    env_raw = json.load(f)
+    if isinstance(env_raw, dict):
+        ENV_DATA = list(env_raw.values())
+    else:
+        ENV_DATA = env_raw
 
-with open(TASK_DATA_PATH, "r", encoding="utf-8") as f:
+with open(TASK_DATA_RL_PATH, "r", encoding="utf-8") as f:
     TASK_DATA = json.load(f)
+
+with open(TASK_DATA_SFT_PATH, "r", encoding="utf-8") as f:
+    sft_tasks = json.load(f)
+    for t in sft_tasks:
+        t["is_sft"] = True
+    TASK_DATA.extend(sft_tasks)
+
+# Save merged tasks to temp file
+MERGED_TASK_PATH = "gem_custom_env/data/merged_tasks_temp.json"
+with open(MERGED_TASK_PATH, "w", encoding="utf-8") as f:
+    json.dump(TASK_DATA, f, indent=2, ensure_ascii=False)
 
 # Create env_id to env mapping
 ENV_MAP = {env["env_id"]: env for env in ENV_DATA}
@@ -141,7 +157,7 @@ def parse_env_choice(choice_str):
     """Parse env_id from choice string"""
     if not choice_str:
         return None
-    return int(choice_str.split(":")[0])
+    return choice_str.split(":")[0]
 
 
 def sanitize_for_filename(value, fallback="value"):
@@ -327,17 +343,19 @@ def build_reward_overlay(env_choice, scenario_choice):
                 break
         if not selected_task:
             body = "<div class='info-overlay__section'><p>Task not found.</p></div>"
+        elif selected_task.get("is_sft"):
+            body = "<div class='info-overlay__section'><p>出于成本考虑，没有为SFT环境生成验证函数。</p></div>"
         else:
             checklist = selected_task.get("checklist_with_func", [])
             
-            table_html = "<table class='fancy-table' style='width:100%; text-align:left;'>"
-            table_html += "<thead><tr><th>#</th><th>Checkpoint Description</th><th>Function</th></tr></thead><tbody>"
+            table_html = "<table class='fancy-table' style='width:100%; text-align:left; table-layout: fixed;'>"
+            table_html += "<thead><tr><th style='width:60px'>#</th><th style='width:35%'>Checkpoint Description</th><th>Function</th></tr></thead><tbody>"
             for idx, item in enumerate(checklist):
                 func_code = item.get('check_func', '')
                 desc = html.escape(item.get('check_item', ''))
-                # limit func code display
-                func_trunc = html.escape(func_code[:100] + "..." if len(func_code) > 100 else func_code)
-                table_html += f"<tr><td>{idx+1}</td><td>{desc}</td><td><pre style='margin:0; font-size:11px'>{func_trunc}</pre></td></tr>"
+                # show full func code
+                func_display = html.escape(func_code)
+                table_html += f"<tr><td>{idx+1}</td><td>{desc}</td><td><pre style='margin:0; font-size:12px; font-family: ui-monospace, SFMono-Regular, SFMono, Menlo, Monaco, Consolas, monospace; white-space: pre-wrap; word-break: break-word;'>{func_display}</pre></td></tr>"
             table_html += "</tbody></table>"
             
             body = f"<div class='info-overlay__section'>{table_html}</div>"
@@ -469,12 +487,15 @@ def on_scenario_select(env_choice, scenario_choice):
     # Display task
     task_display = f"### Task Description\n\n{selected_task.get('task', 'N/A')}"
     
-    checklist = selected_task.get('checklist_with_func', [])
-    headers = ["#", "Checkpoint Description"]
-    rows = []
-    for idx, item in enumerate(checklist):
-        rows.append({"#": idx + 1, "Checkpoint Description": item.get('check_item', '')})
-    reward_text = rows_to_markdown(headers, rows)
+    if selected_task.get("is_sft"):
+        reward_text = "出于成本考虑，没有为SFT环境生成验证函数。"
+    else:
+        checklist = selected_task.get('checklist_with_func', [])
+        headers = ["#", "Checkpoint Description"]
+        rows = []
+        for idx, item in enumerate(checklist):
+            rows.append({"#": idx + 1, "Checkpoint Description": item.get('check_item', '')})
+        reward_text = rows_to_markdown(headers, rows)
     
     return init_config_display, task_display, reward_text
 
@@ -673,12 +694,16 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
                 provider="openai",
                 api_key=shared_api_key,
                 base_url=shared_base_url,
-                env_items_path=None,
-                task_items_path=None,
+                env_items_path=ENV_DATA_PATH,
+                task_items_path=MERGED_TASK_PATH,
             )
             agent_env_name = "custom_conversation"
         else:
             # 非对话环境：保持原有接口
+            env_config.update({
+                "env_items_path": ENV_DATA_PATH, 
+                "task_items_path": MERGED_TASK_PATH
+            })
             env = NonConvCustomEnv(**env_config)
             agent_env_name = "custom_non_conversation"
         
@@ -729,81 +754,91 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
             history.append({"role": "user", "content": obs_msg})
             yield history, checkpoint_display, reward_display, download_reset, progress_html
         
+        # Check if we hit the max steps limit without termination/truncation
+        if step_count >= max_steps_int and not agent.terminated and not agent.truncated:
+            agent.truncated = True
+        
         progress_html = create_progress_html(0.95, "Calculating rewards...")
         yield history, checkpoint_display, reward_display, download_reset, progress_html
         
         # Now calculate checkpoint results
         checkpoint_rows = []
         task_item = TASK_DATA[task_index]
-        checklist = task_item.get('checklist_with_func', [])
-        
-        # Get states from environment trajectory (not agent trajectory)
-        init_state = None
-        final_state = None
-        
-        if hasattr(env, 'init_state') and hasattr(env, 'pred_final_state'):
-            init_state = env.init_state
-            final_state = env.pred_final_state
-        elif hasattr(env, 'trajectory') and len(env.trajectory) > 0:
-            # Fallback: get from env trajectory
-            if 'state_snapshot' in env.trajectory[0]:
-                init_state = env.trajectory[0]['state_snapshot']
-            if 'state_snapshot' in env.trajectory[-1]:
-                final_state = env.trajectory[-1]['state_snapshot']
-        
-        # Calculate rewards for each checkpoint
-        from gem_custom_env.utils.env_util import run_check_function
-        
-        total_score = 0.0
-        passed = 0
-        
-        for idx, check_item in enumerate(checklist):
-            check_desc = check_item.get('check_item', f'Checkpoint {idx+1}')
-            check_func = check_item.get('check_func', '')
-            
-            # Try to evaluate
-            if check_func and init_state is not None and final_state is not None:
-                success, score, error = run_check_function(check_func, init_state, final_state)
-                if success and score is not None:
-                    status = "Pass" if score > 0.5 else "Fail"
-                    checkpoint_rows.append({
-                        "#": idx + 1,
-                        "Checkpoint Description": check_desc,
-                        "Status": status,
-                        "Score": round(score, 2)
-                    })
-                    total_score += score
-                    if score > 0.5:
-                        passed += 1
-                else:
-                    checkpoint_rows.append({
-                        "#": idx + 1,
-                        "Checkpoint Description": check_desc,
-                        "Status": "Error",
-                        "Score": "-"
-                    })
-            else:
-                checkpoint_rows.append({
-                    "#": idx + 1,
-                    "Checkpoint Description": check_desc,
-                    "Status": "Not evaluated",
-                    "Score": "-"
-                })
+        is_sft = task_item.get("is_sft", False)
         
         # Reward info - formatted as table
         reward_rows = []
         reward_rows.append({"Metric": "Total Steps", "Value": agent.step_count})
         reward_rows.append({"Metric": "Terminated", "Value": "Yes" if agent.terminated else "No"})
         reward_rows.append({"Metric": "Truncated", "Value": "Yes" if agent.truncated else "No"})
-        
-        # Use the reward from agent (which comes from env)
-        if len(checklist) > 0 and total_score > 0:
-            avg_score = total_score / len(checklist)
-            reward_rows.append({"Metric": "Checkpoints Passed", "Value": f"{passed}/{len(checklist)}"})
-            reward_rows.append({"Metric": "Average Checkpoint Score", "Value": f"{avg_score:.4f}"})
-        
-        # Show agent's total reward (accumulated from env)
-        reward_rows.append({"Metric": "Final Reward", "Value": f"{agent.total_reward:.4f}"})
+
+        if is_sft:
+            reward_rows.append({"Metric": "Evaluation", "Value": "Skipped (SFT)"})
+            reward_rows.append({"Metric": "Final Reward", "Value": "N/A"})
+        else:
+            checklist = task_item.get('checklist_with_func', [])
+            
+            # Get states from environment trajectory (not agent trajectory)
+            init_state = None
+            final_state = None
+            
+            if hasattr(env, 'init_state') and hasattr(env, 'pred_final_state'):
+                init_state = env.init_state
+                final_state = env.pred_final_state
+            elif hasattr(env, 'trajectory') and len(env.trajectory) > 0:
+                # Fallback: get from env trajectory
+                if 'state_snapshot' in env.trajectory[0]:
+                    init_state = env.trajectory[0]['state_snapshot']
+                if 'state_snapshot' in env.trajectory[-1]:
+                    final_state = env.trajectory[-1]['state_snapshot']
+            
+            # Calculate rewards for each checkpoint
+            from gem_custom_env.utils.env_util import run_check_function
+            
+            total_score = 0.0
+            passed = 0
+            
+            for idx, check_item in enumerate(checklist):
+                check_desc = check_item.get('check_item', f'Checkpoint {idx+1}')
+                check_func = check_item.get('check_func', '')
+                
+                # Try to evaluate
+                if check_func and init_state is not None and final_state is not None:
+                    success, score, error = run_check_function(check_func, init_state, final_state)
+                    if success and score is not None:
+                        status = "Pass" if score > 0.5 else "Fail"
+                        checkpoint_rows.append({
+                            "#": idx + 1,
+                            "Checkpoint Description": check_desc,
+                            "Status": status,
+                            "Score": round(score, 2)
+                        })
+                        total_score += score
+                        if score > 0.5:
+                            passed += 1
+                    else:
+                        checkpoint_rows.append({
+                            "#": idx + 1,
+                            "Checkpoint Description": check_desc,
+                            "Status": "Error",
+                            "Score": "-"
+                        })
+                else:
+                    checkpoint_rows.append({
+                        "#": idx + 1,
+                        "Checkpoint Description": check_desc,
+                        "Status": "Not evaluated",
+                        "Score": "-"
+                    })
+            
+            # Use the reward from agent (which comes from env)
+            if len(checklist) > 0 and total_score > 0:
+                avg_score = total_score / len(checklist)
+                reward_rows.append({"Metric": "Checkpoints Passed", "Value": f"{passed}/{len(checklist)}"})
+                reward_rows.append({"Metric": "Average Checkpoint Score", "Value": f"{avg_score:.4f}"})
+            
+            # Show agent's total reward (accumulated from env)
+            reward_rows.append({"Metric": "Final Reward", "Value": f"{agent.total_reward:.4f}"})
         
         progress_html = create_progress_html(1.0, "Complete!")
         

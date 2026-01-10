@@ -112,7 +112,7 @@ class BaseCustomEnv:
             task_index = random.randrange(0, len(self.task_items))
 
         self.task_item = self.task_items[task_index]
-        self.checklist_with_func = self.task_item["checklist_with_func"]
+        self.checklist_with_func = self.task_item.get("checklist_with_func", [])
         self.task_id = self.task_item["task_id"]
         self.env_id = self.task_item["env_id"]
         self.init_config = self.task_item["init_config"]
@@ -279,6 +279,9 @@ class BaseCustomEnv:
 
     def calculate_reward(self, checklist_with_func: list, init_state: dict, pred_final_state: dict) -> float:
         """基于最终状态进行奖励计算"""
+        if not checklist_with_func:
+            return 0.0
+
         checklist_with_func_result = []
 
         for check_item in checklist_with_func:
