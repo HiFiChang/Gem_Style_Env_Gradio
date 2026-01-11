@@ -394,7 +394,6 @@ def on_env_select(env_choice, task_type="RL"):
     """When environment is selected, display env info and update scenario choices"""
     env_id = parse_env_choice(env_choice)
     if env_id is None:
-        # 重置环境相关展示与场景下拉
         return (
             "Please choose an environment from the dropdown to view details.",
             "No environment selected.",
@@ -458,9 +457,8 @@ def on_env_select(env_choice, task_type="RL"):
         reward_text = ""
     else:
         scenario_label = "2️⃣ Select Scenario"
-        default_scenario = scenario_choices[0]  # 默认选择第一个
+        default_scenario = scenario_choices[0]
         
-        # 获取第一个任务的详细信息
         init_config_text = f"### Initial Configuration\n\n```json\n{json.dumps(tasks[0].get('init_config', {}), indent=2, ensure_ascii=False)}\n```"
         task_text = f"### Task Description\n\n{tasks[0].get('task', 'N/A')}"
         
@@ -480,9 +478,9 @@ def on_env_select(env_choice, task_type="RL"):
         tools_schema,
         program_impl,
         gr.update(choices=scenario_choices, value=default_scenario, label=scenario_label),
-        init_config_text,  # 初始配置
-        task_text,  # 任务描述
-        reward_text # 奖励函数
+        init_config_text,
+        task_text,
+        reward_text
     )
 
 
@@ -555,8 +553,6 @@ def format_action_message(step_num, action):
     if not action:
         return ""
     
-    # Keep tool call display concise, e.g.
-    # returndeliveredorderitems(payment method id="credit card 2112420", item ids="4900661478","3614853563", order id="#W6239298")
     if isinstance(action, dict):
         tool_name = action.get('name', 'unknown')
         args = action.get('arguments', {})
@@ -588,7 +584,7 @@ def format_observation_message(step_num, observation):
         return ""
     
     # Extract observation type and content
-    obs_type = 'user'  # Default to user so initial messages render correctly
+    obs_type = 'user'
     if isinstance(observation, dict):
         obs_type = observation.get('type', 'user')
         obs_content = observation.get('content', observation)
@@ -611,11 +607,9 @@ def format_observation_message(step_num, observation):
         content_str = json.dumps(obs_content, ensure_ascii=False, indent=2)
 
     label = "Tool" if obs_type == "tool" else "User" if obs_type == "user" else f"{obs_type}"
-    # combined = f"{label} {content_str}".strip()
 
     # Match the action display style: monospaced with wrapping
     return f'{label}\n\n<pre style="white-space: pre-wrap; word-break: break-word; margin: 0; background-color: transparent;">{content_str}</pre>'
-    # return combined
 
 def create_progress_html(pct, desc):
     pct_val = pct * 100
@@ -630,7 +624,6 @@ def create_progress_html(pct, desc):
 
 
 def open_overlay_section(env_choice, section):
-    # Append a unique marker each time to force rerender so inline display:none does not persist.
     overlay_html = build_section_overlay(env_choice, section) + f"<!-- {time.time()} -->"
     return gr.update(value=overlay_html, visible=True)
 
@@ -667,7 +660,6 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
     """Run the agent on the selected environment and scenario with streaming updates"""
     download_reset = gr.update(value=None, interactive=False, visible=True)
 
-    # 固定使用 fc (Function Calling) 模式
     infer_mode = "fc"
     
     # Validate inputs
@@ -699,7 +691,6 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
     reward_display = ""
     progress_html = create_progress_html(0, "Starting...")
     
-    # Do not show checkpoint/reward placeholders while running; only show final results
     yield history, checkpoint_display, reward_display, download_reset, progress_html
     
     try:
@@ -708,9 +699,7 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
         
         env_config = {"mode": "train"}
 
-        # 根据用户选择的环境模式（conversation/non_conversation）实例化对应的 Env 类
         if env_mode == "conversation":
-            # 对话环境：需要用户模型配置
             env = ConvCustomEnv(
                 mode=env_config["mode"],
                 user_model=user_model,
@@ -722,7 +711,6 @@ def run_trajectory(env_choice, scenario_choice, env_mode, agent_model,
             )
             agent_env_name = "custom_conversation"
         else:
-            # 非对话环境：保持原有接口
             env_config.update({
                 "env_items_path": ENV_DATA_PATH, 
                 "task_items_path": MERGED_TASK_PATH
@@ -1049,7 +1037,6 @@ with gr.Blocks(title=" Play with EnvScaler Environment") as demo:
                 choices=["conversation", "non_conversation"],
                 value="conversation",
                 label="Environment Mode",
-                # info="non_conversation: 直接工具调用 | conversation: 与模拟用户对话"
             )
 
             shared_api_key = gr.Textbox(
@@ -1063,8 +1050,8 @@ with gr.Blocks(title=" Play with EnvScaler Environment") as demo:
                 # placeholder="e.g., https://api.openai.com/v1"
             )
             
-            # Inference mode 固定为 fc，不再需要 gr.Radio 组件
-            infer_mode = "fc"  # 固定为 Function Calling 模式
+            # Inference mode selection (fixed to Function Calling)
+            infer_mode = "fc"
             
             max_steps = gr.Slider(
                 minimum=1,
@@ -1073,16 +1060,8 @@ with gr.Blocks(title=" Play with EnvScaler Environment") as demo:
                 step=1,
                 label="Max Steps"
             )
-
-            # Control buttons
-            # with gr.Row():
-            #     run_btn = gr.Button("▶️ Start Trajectory", variant="primary", size="lg")
-            #     clear_btn = gr.Button("🔄 Clear All", variant="secondary", size="lg")
-            
-            # gr.Markdown("---")
             
             # Configuration Group
-            # Agent Model Settings (可折叠)
             agent_model = gr.Textbox(
                 label="Agent Model",
                 value="gpt-4.1",
