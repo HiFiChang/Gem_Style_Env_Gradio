@@ -48,40 +48,40 @@ def init_env_instance(env_class, init_config=None):
 
 def get_state_diff(old_state: dict, new_state: dict, ignore_keys: list = []) -> dict:
     """
-    比较两个状态字典的变化，输出变化详情:
-    - 新增键
-    - 删除键
-    - 改变值
+    Compare changes between two state dictionaries, output change details:
+    - Added keys
+    - Removed keys
+    - Changed values
     
-    对于 dict 类型的值，会递归比较内部的变化。
+    For dict type values, recursively compare internal changes.
     """
     old_state = deepcopy(old_state)
     new_state = deepcopy(new_state)
     diff_result = {}
 
-    # 找到所有键的并集
+    # Find union of all keys
     all_keys = set(old_state.keys()) | set(new_state.keys())
 
     for key in all_keys:
         old_val = old_state.get(key)
         new_val = new_state.get(key)
 
-        if key not in old_state: # 新增键
+        if key not in old_state: # Added key
             diff_result[key] = {"added": new_val}
-        elif key not in new_state: # 删除键
+        elif key not in new_state: # Removed key
             diff_result[key] = {"removed": old_val}
-        else: # 都存在 → 比较值
+        else: # Both exist → compare values
             if isinstance(old_val, dict) and isinstance(new_val, dict):
-                # 递归比较字典
+                # Recursively compare dict
                 sub_diff = get_state_diff(old_val, new_val)
-                if sub_diff:  # 有变化才记录
+                if sub_diff:  # Only record if there are changes
                     diff_result[key] = sub_diff
             else:
-                # 简单类型比较
+                # Simple type comparison
                 if old_val != new_val:
                     diff_result[key] = {"changed": {"old":old_val, "new":new_val}}
                     
-    # 忽略指定的键
+    # Ignore specified keys
     for key in ignore_keys:
         if key in diff_result:
             del diff_result[key]
@@ -90,7 +90,7 @@ def get_state_diff(old_state: dict, new_state: dict, ignore_keys: list = []) -> 
 
 
 def get_state_info(env_instance):
-    """返回环境实例的状态字典（不含内置属性）"""
+    """Return environment instance's state dictionary (excluding built-in attributes)"""
     return deepcopy({
         k: v for k, v in vars(env_instance).items()
         if not (k.startswith("__") and k.endswith("__"))
@@ -98,7 +98,7 @@ def get_state_info(env_instance):
 
 
 # def exec_check_func(check_func, state_diff) -> bool:
-#     """执行check_func"""
+#     """Execute check_func"""
 #     state_diff = deepcopy(state_diff)
 #     namespace = {}
 #     exec(check_func, namespace)
@@ -121,7 +121,7 @@ def run_check_function(func_code: str, init_state: dict, final_state: dict):
     safe_globals.update({"initial_state": deepcopy(init_state)})
 
     try:
-        # 在 safe_globals 中执行，函数会保留这个全局作用域
+        # Execute in safe_globals, function will retain this global scope
         exec(func_code, safe_globals)
 
         if 'check_func' not in safe_globals:

@@ -1,9 +1,9 @@
 """
-User Agent的实现
+User Agent implementation
 Note:
-在user的messages中
-role = "user"时记录的是action agent的回复
-role = "assistant"时记录的是user agent的回复
+In user's messages
+role = "user" records action agent's response
+role = "assistant" records user agent's response
 """
 import re
 from copy import deepcopy
@@ -63,7 +63,7 @@ class UserAgent:
             {"role": "system", "content": self.system_prompt.format(task=task)},
             {"role": "user", "content": "[Agent] Hi! How can I help you today?"},
         ]
-        # 获得初始user content
+        # Get initial user content
         raw_response, user_content = self._infer()
         self.messages.append({"role": "assistant", "content": raw_response})
         user_content = f"{user_content}"
@@ -102,12 +102,12 @@ class UserAgent:
     
     def _parse_response(self, text: str):
         """
-        解析包含 # Thought: 和 # Reply: 的多行回复
+        Parse multi-line response containing # Thought: and # Reply:
         """
         if "###STOP###" in text:
             return True, "###STOP###"
         
-        # 使用 DOTALL + 非贪婪匹配，确保多行内容可解析
+        # Use DOTALL + non-greedy matching to ensure multi-line content can be parsed
         pattern = re.compile(
             r'# Thought:\s*(.*?)\s*# Reply:\s*(.*)',
             re.DOTALL

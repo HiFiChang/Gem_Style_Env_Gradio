@@ -16,4 +16,4 @@ class NonConvCustomEnv(BaseCustomEnv):
         return False
 
     def is_observation_terminated(self, action: dict, observation: str):
-        return False  # 非对话模式不需要 observation 终止
+        return False  # Non-conversation mode doesn't need observation termination

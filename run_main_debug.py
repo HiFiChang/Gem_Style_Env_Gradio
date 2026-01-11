@@ -48,13 +48,13 @@ def save_json(path, data):
 
 
 def solve_task(env_name, env_config, agent_model, agent_model_provider, infer_mode, enable_thinking, task_id):
-    # 环境配置
+    # Environment configuration
     try:
         env = env_cls_map[env_name](**env_config)
     except Exception as e:
         raise Exception(f"Error in env_cls_map[{env_name}](**env_config): {repr(e)}")
     
-    # solve agent配置
+    # Solve agent configuration
     agent = TaskSolveAgent(
         env_name=env_name,
         env=env,
@@ -66,7 +66,7 @@ def solve_task(env_name, env_config, agent_model, agent_model_provider, infer_mo
         enable_thinking=enable_thinking
     )
     
-    # 执行
+    # Execute
     save_data = {}
     result = agent.run(task_index=task_id)
     save_data.update(result)
@@ -76,27 +76,27 @@ def solve_task(env_name, env_config, agent_model, agent_model_provider, infer_mo
 
 
 if __name__ == "__main__":
-    # load env
+    # Load environment variables
     load_dotenv()
-    # setting
+    # Settings
     agent_model = "gpt-4.1"
     agent_model_provider = "openai"
     
     # infer_mode = "prompt"
     infer_mode = "fc"
     
-    # 只对Qwen3-8B等允许think切换的模型有用, 对于GPT-4没有用
+    # Only useful for models like Qwen3-8B that support thinking toggle, not for GPT-4
     enable_thinking = False
     # enable_thinking = True
 
     
-    # custom non conversation
+    # Custom non-conversation
     # task_id 0-2249
     # env_name = "custom_non_conversation"
     # env_config = {"mode": "train"}
     # task_id = 0
     
-    # # custom conversation
+    # # Custom conversation
     # # task_id 0-2249
     # env_name = "custom_conversation"
     # env_config = {
@@ -144,7 +144,7 @@ if __name__ == "__main__":
     
     # BFCL
     # task_id multi_turn_base_0-multi_turn_base_199
-    # note: BFCL 代码目前只支持prompt模式
+    # Note: BFCL code currently only supports prompt mode
     # env_name = "bfcl"
     # assert infer_mode == "prompt"
     # env_config = {"mode": "multi_turn_base"}

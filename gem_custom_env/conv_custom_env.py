@@ -17,7 +17,7 @@ class ConvCustomEnv(BaseCustomEnv):
         return self.user_agent.get_init_reply(task=task_item['task'])
 
     def is_action_terminated(self, action: dict):
-        return False  # 对话模式不依赖 action 结束
+        return False  # Conversation mode doesn't depend on action termination
 
     def is_observation_terminated(self, action: dict, observation: str):
         return action.get("name") == "chat_with_user" and "###STOP###" in str(observation)

@@ -30,13 +30,13 @@ def merge_tools_into_system_prompt(
     tools: Optional[List[Dict[str, Any]]] = None
 ) -> str:
     """
-    在Prompt(非FC)模式下, 将工具信息合并到系统提示中 (Qwen3格式)
+    In Prompt (non-FC) mode, merge tool information into system prompt (Qwen3 format)
     """
     # 如果没有工具，直接返回系统提示
     if not tools:
         return system_prompt if system_prompt else ""
     
-    # 构建输出
+    # Build output
     output = []
     
     # 如果有系统提示，先添加它
@@ -44,20 +44,20 @@ def merge_tools_into_system_prompt(
         output.append(system_prompt)
         output.append("\n\n")
     
-    # 添加工具部分（注意第一个模板没有在系统消息前加默认值）
+    # Add tools section (note: first template doesn't add default value before system message)
     output.append("# Tools\n\n")
     output.append("You may call one or more functions to assist with the user query.\n\n")
     output.append("You are provided with function signatures within <tools></tools> XML tags:\n")
     output.append("<tools>")
     
-    # 添加每个工具的JSON表示
+    # Add JSON representation of each tool
     for tool in tools:
         output.append("\n")
         output.append(json.dumps(tool, ensure_ascii=False))
     
     output.append("\n</tools>\n\n")
     
-    # 添加调用说明
+    # Add call instructions
     output.append("For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n")
     output.append("<tool_call>\n")
     output.append('{"name": <function-name>, "arguments": <args-json-object>}\n')

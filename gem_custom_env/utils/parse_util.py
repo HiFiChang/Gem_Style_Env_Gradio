@@ -99,13 +99,13 @@ def parse_action(struct_response: dict):
                 "arguments": {"content": struct_response.get("content")}
             }
 
-        # 情况 3: 同时有文本内容和工具调用 → 忽略文本内容
+        # Case 3: Both text content and tool calls → ignore text content
         elif struct_response.get("content") and struct_response.get("tool_calls"):
             action = deepcopy(struct_response["tool_calls"][0]['function'])
             if isinstance(action['arguments'], str):
                 action['arguments'] = json.loads(action['arguments'])
 
-        # 情况 4: 两者都为空 → 报错
+        # Case 4: Both are empty → error
         else:
             print("[parse_action] 无有效内容:", struct_response)
             return False, {}

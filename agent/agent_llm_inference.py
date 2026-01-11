@@ -1,5 +1,5 @@
 """
-用于模拟action agent推理
+Used for simulating action agent inference
 """
 import os
 import re
@@ -14,24 +14,24 @@ from typing import List, Dict, Any, Tuple, Optional
 
 def transform_output(data):
     """
-    解析 content 中的 <tool_call> 部分为 tool_calls 结构，并保留其它文本
+    Parse <tool_call> section in content to tool_calls structure, preserving other text
     """
     content = data.get('content', '')
     
-    # 用正则匹配 <tool_call> ... </tool_call> 的内容
+    # Use regex to match content within <tool_call> ... </tool_call>
     tool_call_pattern = re.compile(r'<tool_call>(.*?)</tool_call>', re.S)
     matches = tool_call_pattern.findall(content)
 
     tool_calls_list = []
 
     for match in matches:
-        # 匹配 function 名
+        # Match function name
         func_match = re.search(r'<function=([^>]+)>', match)
         if not func_match:
             continue
         func_name = func_match.group(1).strip()
 
-        # 匹配所有参数
+        # Match all parameters
         param_match = re.findall(r'<parameter=([^>]+)>\s*([\s\S]*?)\s*</parameter>', match)
         params_dict = {}
         for key, value in param_match:
@@ -46,10 +46,10 @@ def transform_output(data):
             }
         })
 
-    # 去掉所有 <tool_call> ... </tool_call> 内容，保留剩下的文本
+    # Remove all <tool_call> ... </tool_call> content, preserving remaining text
     cleaned_content = tool_call_pattern.sub('', content).strip()
 
-    # 构造新数据
+    # Construct new data
     new_data = data.copy()
     new_data['tool_calls'] = tool_calls_list
     new_data['content'] = cleaned_content
@@ -67,7 +67,7 @@ def llm_inference_prompt(
     base_url: str | None = None,
     ) -> str:
     """
-    非流式调用
+    Non-streaming call
     """
     if provider == "openai":
         client = OpenAI(api_key=api_key or os.getenv("OPENAI_API_KEY"), base_url=base_url or os.getenv("OPENAI_BASE_URL"))
@@ -112,7 +112,7 @@ def llm_stream_inference_prompt(
     base_url: str | None = None,
 ) -> str:
     """
-    流式调用
+    Streaming call
     """
     if provider == "openai":
         client = OpenAI(api_key=api_key or os.getenv("OPENAI_API_KEY"), base_url=base_url or os.getenv("OPENAI_BASE_URL"))
@@ -156,14 +156,14 @@ def llm_stream_inference_prompt(
             reasoning_content = reasoning_content.strip()
             content = content.strip()
 
-            # 考虑 <think> 在 content 中
+            # Handle <think> in content
             if not reasoning_content and content and '</think>' in content:
                 reasoning_content = content.split('</think>')[0].strip()
                 if '<think>' in reasoning_content:
                     reasoning_content = reasoning_content.split('<think>')[1].strip()
                 content = content.split('</think>')[1].strip()
             
-            # 如果reasoning_content不为空，则将reasoning_content插入到content前面 (Qwen3 Template Style) 
+            # If reasoning_content is not empty, insert it before content (Qwen3 Template Style) 
             if reasoning_content:
                 content = f"<think>\n{reasoning_content}\n</think>\n\n{content}"
 
@@ -193,8 +193,8 @@ def llm_stream_inference_fc(
     base_url: str | None = None,
 ) -> Dict[str, Any]:
     """
-    通过官方Model预留的Tool接口进行推理 (流式调用)
-    返回结构：
+    Inference via official Model's Tool interface (streaming call)
+    Return structure:
     {
         "reasoning_content": str,
         "tool_calls": list,
@@ -236,7 +236,7 @@ def llm_stream_inference_fc(
 
             reasoning_content = ""
             content = ""
-            # 工具调用按 index 累积
+            # Accumulate tool calls by index
             tool_calls_accum: Dict[int, Dict[str, Any]] = {}
 
             for chunk in completion:
@@ -254,7 +254,7 @@ def llm_stream_inference_fc(
                 if hasattr(delta, "content") and delta.content:
                     content += delta.content
 
-                # 累积工具调用信息
+                # Accumulate tool call information
                 if hasattr(delta, "tool_calls") and delta.tool_calls:
                     for tool_call in delta.tool_calls:
                         idx = tool_call.index
@@ -277,13 +277,13 @@ def llm_stream_inference_fc(
                             if tool_call.function.arguments:
                                 tool_calls_accum[idx]["function"]["arguments"] += tool_call.function.arguments
 
-            # 最终 tool_calls
+            # Final tool_calls
             tool_calls = list(tool_calls_accum.values())
             if len(tool_calls) > 1:
                 print("warning: more than one tool_call, only keep the first one.")
                 tool_calls = [tool_calls[0]]
 
-            # 考虑 <think> 在 content 中
+            # Handle <think> in content
             if not reasoning_content and content and '</think>' in content:
                 reasoning_content = content.split('</think>')[0].strip()
                 if '<think>' in reasoning_content:
@@ -316,10 +316,10 @@ def llm_stream_inference_fc(
 
 
 if __name__ == "__main__":
-    # 示例调用
+    # Example call
     msgs = [
-        {"role": "system", "content": "你是一个人工智能。回答用中文。"},
-        {"role": "user", "content": "杭州天气怎么样"}
+        {"role": "system", "content": "You are an AI. Answer in Chinese."},
+        {"role": "user", "content": "How's the weather in Hangzhou"}
     ]
 
     tools = [
@@ -327,7 +327,7 @@ if __name__ == "__main__":
             "type": "function",
             "function": {
                 "name": "get_current_weather",
-                "description": "获取当前天气",
+                "description": "Get current weather",
                 "parameters": {
                     "type": "object",
                     "properties": {
